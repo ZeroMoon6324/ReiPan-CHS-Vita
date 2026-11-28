@@ -205,10 +205,10 @@ void SubTitleMain(int subtitle_on, int check_disp)
     const bool audio_only = ctrl->Status == SUBTITLE_STATUS_IDLE ||
         (ctrl->Status == SUBTITLE_STATUS_EXEC && ctrl->pSubTitleData != nullptr &&
          ctrl->pSubTitleData->MsgData[0].MsgId == SUBTITLE_MSG_HOLD);
-    if (subtitle_on && audio_only)
+    if (subtitle_on)
     {
         const bool dialogue = check_disp != 0 && MsgIsPageWait() != 0;
-        SlpsDrawVoiceCaption(dialogue ? SUBTITLE_ABOVE_DIALOG_Y : SUBTITLE_DISP_Y, SUBTITLE_MSG_COL);
+        SlpsDrawVoiceCaption(dialogue ? SUBTITLE_ABOVE_DIALOG_Y : SUBTITLE_DISP_Y, SUBTITLE_MSG_COL, audio_only);
     }
 #endif
 

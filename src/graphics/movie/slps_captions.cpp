@@ -56,16 +56,26 @@ bool SlpsDrawSceneCaption(int scene, int frame)
     return true;
 }
 
-void SlpsDrawVoiceCaption(int y, int color)
+void SlpsDrawVoiceCaption(int y, int color, bool foreground)
 {
     CaptionCue *caption = nullptr;
+    CaptionCue *telephone = nullptr;
     int elapsed = -1;
+    int telephone_elapsed = -1;
     for (int slot = 0; slot < 2; ++slot)
     {
         int file, position;
         if (!SndStreamGetCaptionPosition(slot, &file, &position))
             continue;
-        CaptionCue *cue = FindCaption(voice_cues, file, position);
+        if (file == TEL_KONSEN_1_STR_STR)
+        {
+            // The source clock keeps counting while the mixed phone bed loops.
+            const int loop_end_ms = 71654;
+            telephone = FindCaption(voice_cues, file, std::min(position, loop_end_ms));
+            telephone_elapsed = position;
+            continue;
+        }
+        CaptionCue *cue = foreground ? FindCaption(voice_cues, file, position) : nullptr;
         if (cue != nullptr && (caption == nullptr || position < elapsed))
         {
             caption = cue;
@@ -75,6 +85,15 @@ void SlpsDrawVoiceCaption(int y, int color)
 
     static const bool trace = std::getenv("REIPAN_TRACE_SUBTITLES") != nullptr;
     static const CaptionCue *last = nullptr;
+    static const CaptionCue *last_telephone = nullptr;
+    if (telephone != nullptr)
+    {
+        if (trace && last_telephone != telephone)
+            printf("[subtitle] background file=%04x ms=%d (cue %d..%d)\n",
+                   telephone->resource, telephone_elapsed, telephone->start, telephone->end);
+        MovieTitleDrawText(telephone->text, y - 52, color, 1, 0x80);
+    }
+    last_telephone = telephone;
     if (caption != nullptr)
     {
         if (trace && last != caption)
