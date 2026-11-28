@@ -283,16 +283,6 @@ void HUD_LAYOUT::Main()
 void HUD_LAYOUT::Start()
 {
     UpdateItems();
-#ifdef REIPAN_SLPS_25544_CHS
-    if (file == 0x11e2)
-    {
-        const int handle = BpCtlGetHandleByFileNo(file);
-        // status_H stores its digit samples to the left of the PS2 viewport.
-        for (int id = 0x3e9; id <= 0x3f2; ++id)
-            if (B2D_ITEM *item = B2dCtlFindItem(handle, id))
-                B2dSprSetDisp(item, 0);
-    }
-#endif
 }
 
 // ──────────────────────────────────────────────────────────────────────
@@ -375,7 +365,23 @@ int HUD_LAYOUT::Play(int label)
     name = hud_label[arg][label];
     if (name == nullptr)
         return 0;
-    BpPlayLabel(BpCtlGetHandleByFileNo(file), name);
+    const int handle = BpCtlGetHandleByFileNo(file);
+    BpPlayLabel(handle, name);
+#ifdef REIPAN_SLPS_25544_CHS
+    if (handle >= 0)
+    {
+        // The Japanese layouts park digit and lens samples outside the PS2
+        // viewport. Hide their layout draws before the next frame. HUD hooks
+        // can still use the items as sources for the on-screen numbers and lenses.
+        for (B2D_ITEM *item = B2dCtlGetItemList(handle); item != nullptr; item = item->next)
+        {
+            const bool digit = item->id >= 0x3e9 && item->id <= 0x3f2;
+            const bool lens_icon = item->name != nullptr && strncmp(item->name, "R renz_", 7) == 0;
+            if (digit || lens_icon)
+                B2dSprSetDisp(item, 0);
+        }
+    }
+#endif
     return 1;
 }
 
