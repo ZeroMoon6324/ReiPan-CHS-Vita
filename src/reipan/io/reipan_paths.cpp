@@ -29,6 +29,7 @@
 
 #include "reipan_file.h"
 #include "reipan_iso9660.h"
+#include "reipan_slps_data.h"
 #include "../reipan_config.h"
 #include "system/eeiop/cddat.h"     // CDDAT_HEADER, CD_FILE_DAT_NUM
 
@@ -37,6 +38,7 @@
 #include <SDL3/SDL_log.h>
 #include <SDL3/SDL_stdinc.h>
 
+#include <algorithm>
 #include <filesystem>
 #include <string>
 #include <system_error>
@@ -615,16 +617,6 @@ bool HoldsGameFiles(const std::string &where)
 
 std::string DiscoverDataDir()
 {
-#ifdef REIPAN_SLPS_25544_CHS
-    const char *base = SDL_GetBasePath();
-    if (base != nullptr && base[0] != '\0')
-    {
-        const std::string binary = WithTrailingSlash(base) + "binary";
-        if (LooksLikeDataRoot(binary))
-            return binary;
-    }
-#endif
-
     std::vector<std::string> candidates;
 
     AppendSearchRoots(&candidates);
@@ -653,8 +645,98 @@ std::string DiscoverDataDir()
  * static-initialization guard that produces the root itself. */
 const char *g_data_source = "not found";
 
+#ifdef REIPAN_SLPS_25544_CHS
+bool g_slps_ready = false;
+
+bool MountSlpsImage(const std::string &path)
+{
+    ReiPanIso9660::Image image;
+    if (image.Open(path) != ReiPanIso9660::OpenResult::Ok)
+        return false;
+
+    ReiPanIso9660::Entry archive, table, boot;
+    const auto find = [&](const char *name, ReiPanIso9660::Entry &entry) {
+        return image.Find(name, entry) && !entry.directory && entry.offset <= image.Size() &&
+               entry.size <= image.Size() - entry.offset;
+    };
+    if (!find("IMG_BD.BIN", archive) || !find("ZERO3.FHD", table) || !find("SLPS_255.44", boot) ||
+        archive.size != ReiPanSlpsData::kArchiveDirectorySize ||
+        ReiPanSlpsData::kArchiveSize > image.Size() - archive.offset)
+        return false;
+
+    const char *archive_path = "disc:/IMG_BD.BIN";
+    const char *table_path = "disc:/jp-catalog";
+    const char *boot_path = "disc:/jp-boot";
+    ReiPan_FileMapRegion(archive_path, path.c_str(), archive.offset, ReiPanSlpsData::kArchiveSize);
+    ReiPan_FileMapRegion(table_path, path.c_str(), table.offset, table.size);
+    ReiPan_FileMapRegion(boot_path, path.c_str(), boot.offset, boot.size);
+    if (!ReiPanSlpsData::Mount(table_path, archive_path, boot_path))
+        return false;
+
+    ReiPanIso9660::Entry root;
+    image.Find("", root);
+    for (const ReiPanIso9660::Entry &entry : image.List(root))
+    {
+        if (entry.directory || entry.offset > image.Size() || entry.size > image.Size() - entry.offset)
+            continue;
+        if (SDL_strcasecmp(entry.name.c_str(), "IMG_BD.BIN") == 0)
+            continue;
+        ReiPan_FileMapRegion((kDiscPrefix + entry.name).c_str(), path.c_str(), entry.offset, entry.size);
+        g_disc_files.push_back(entry.name);
+    }
+    g_disc_files.emplace_back("IMG_BD.BIN");
+    g_playing_from_disc = true;
+    SDL_Log("ReiPan paths: original SLPS_255.44 image = %s", path.c_str());
+    return true;
+}
+
+bool MountSlpsRoot(const std::string &dir)
+{
+    if (LooksLikeDataRoot(dir))
+        return true;
+
+    const std::string archive = ExistingIsoSpelling(dir + "IMG_BD.BIN");
+    if (!archive.empty())
+    {
+        const std::string table = ExistingIsoSpelling(dir + "ZERO3.FHD");
+        const std::string boot = ExistingIsoSpelling(dir + "SLPS_255.44");
+        if (!table.empty() && !boot.empty() &&
+            ReiPanSlpsData::Mount(table.c_str(), archive.c_str(), boot.c_str()))
+            return true;
+    }
+
+    std::vector<std::string> images;
+    SDL_EnumerateDirectory(dir.c_str(), [](void *userdata, const char *, const char *name) {
+        const size_t length = std::strlen(name);
+        if (length > 4 && SDL_strcasecmp(name + length - 4, ".iso") == 0)
+            static_cast<std::vector<std::string> *>(userdata)->emplace_back(name);
+        return SDL_ENUM_CONTINUE;
+    }, &images);
+    std::sort(images.begin(), images.end());
+    for (const std::string &image : images)
+    {
+        if (MountSlpsImage(dir + image))
+            return true;
+    }
+    return false;
+}
+#endif
+
 std::string ComputeDataDir()
 {
+#ifdef REIPAN_SLPS_25544_CHS
+    const char *base = SDL_GetBasePath();
+    const char *override_dir = std::getenv("REIPAN_DATA_DIR");
+    const bool overridden = override_dir != nullptr && override_dir[0] != '\0';
+    const std::string dir = overridden ? WithTrailingSlash(override_dir) :
+        WithTrailingSlash(WithTrailingSlash(base != nullptr ? base : ".") + "binary");
+    g_data_source = overridden ? "REIPAN_DATA_DIR" : "binary beside the executable";
+    g_slps_ready = MountSlpsRoot(dir);
+    SDL_Log("ReiPan paths: data   = %s  (%s)", dir.c_str(), g_data_source);
+    if (!g_slps_ready)
+        SDL_Log("ReiPan paths: no complete SLPS_255.44 Chinese game data in %s", dir.c_str());
+    return dir;
+#else
     std::string dir;
 
     /* [paths] data_folder is one of the three sources below, so the file has to
@@ -786,6 +868,7 @@ std::string ComputeDataDir()
             "image.", UserDir().c_str());
     SDL_Log("ReiPan paths: data   = %s  (fallback)", dir.c_str());
     return dir;
+#endif
 }
 
 const std::string &DataDir()
@@ -892,16 +975,16 @@ int ReiPan_PathLooksLikeDataDir(const char *dir)
 
 int ReiPan_PathHasGameFiles(void)
 {
+#ifdef REIPAN_SLPS_25544_CHS
+    DataDir();
+    return g_slps_ready ? 1 : 0;
+#else
     ReiPan_ConfigLoad();
 
     const char *env = std::getenv("REIPAN_DATA_DIR");
     if (env != nullptr && env[0] != '\0')
     {
-#ifdef REIPAN_SLPS_25544_CHS
-        return LooksLikeDataRoot(env) ? 1 : 0;
-#else
         return 1;
-#endif
     }
 
     const char *configured = reipan_config.paths.data_folder;
@@ -910,6 +993,7 @@ int ReiPan_PathHasGameFiles(void)
         return 1;
     }
     return DiscoverDataDir().empty() ? 0 : 1;
+#endif
 }
 
 int ReiPan_PathUseGameFile(const char *path)
@@ -977,6 +1061,10 @@ int ReiPan_PathResolveData(const char *ps2_name, char *out, size_t out_size)
     }
 
     const std::string root = DataDir();
+#ifdef REIPAN_SLPS_25544_CHS
+    if (const char *overlay = ReiPanSlpsData::Resolve(relative))
+        return Emit(overlay, out, out_size);
+#endif
 
     /* Everything on a disc is a file in its root or inside the archive, by
      * sector: there is no tree to look through, and a bin/ that happens to sit

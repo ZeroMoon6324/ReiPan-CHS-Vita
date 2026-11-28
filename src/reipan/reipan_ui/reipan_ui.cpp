@@ -2717,7 +2717,9 @@ void DrawSettingsMenu()
     ReiPanUiSaves::MenuItem();
     ImGui::Separator();
 
+#ifndef REIPAN_SLPS_25544_CHS
     ImGui::MenuItem(UiText("Game data folder..."), nullptr, &g_show_data_folder);
+#endif
     if (ImGui::MenuItem(UiText("Open user data folder")))
     {
         OpenFolderInShell(ReiPan_PathUserDir());
@@ -3710,10 +3712,12 @@ void Draw()
 
     /* The game-files screen: nothing of the game exists for these windows to
      * look at, and the data root one of them shows is still to be decided. */
+#ifndef REIPAN_SLPS_25544_CHS
     if (ReiPan_RmlGameFilesAsking())
     {
         return;
     }
+#endif
 
     /* Ahead of the menu, so a change made this frame is compared against the
      * state the menu is about to redraw rather than against itself. */

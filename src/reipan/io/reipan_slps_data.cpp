@@ -1,0 +1,382 @@
+#include "reipan_slps_data.h"
+
+#ifdef REIPAN_SLPS_25544_CHS
+
+#include "reipan_file.h"
+#include "system/eeiop/cddat.h"
+
+#include <SDL3/SDL_log.h>
+#include <SDL3/SDL_stdinc.h>
+#include <zlib.h>
+
+#include <array>
+#include <cstring>
+#include <initializer_list>
+#include <string_view>
+#include <unordered_map>
+#include <vector>
+
+namespace ReiPanSlpsData
+{
+namespace
+{
+using Bytes = std::vector<uint8_t>;
+
+constexpr uint32_t kMissing = 0xffffffff;
+constexpr uint64_t kSectorSize = 2048;
+constexpr size_t kNativeCount = 7324;
+constexpr size_t kMessageId = 2646;
+constexpr size_t kSubtitleId = 3730;
+
+struct CatalogRange
+{
+    uint16_t host;
+    uint16_t native;
+    uint16_t count;
+};
+
+constexpr CatalogRange kCatalogRanges[] = {
+#include "reipan_slps_catalog.inc"
+};
+
+struct File
+{
+    const char *folder = "";
+    const char *name = "";
+    uint32_t size = kMissing;
+    uint32_t stored = 0xfffffffe;
+    uint32_t sector = kMissing;
+    uint8_t label = 0;
+
+    uint64_t Offset() const { return sector * kSectorSize; }
+};
+
+constexpr const char *kPaths[] = {
+    "ZERO3.FHD",
+    "font_widths.bin",
+    "bin/data/2ddata/b2d/reipan_caption.b2d",
+    "bin/data/msg/reipan_msg.obj",
+    "bin/data/subtitle/reipan_subtitle.obj",
+};
+
+constexpr const char *kVirtualPaths[] = {
+    "slps:/ZERO3.FHD",
+    "slps:/font_widths.bin",
+    "slps:/reipan_caption.b2d",
+    "slps:/reipan_msg.obj",
+    "slps:/reipan_subtitle.obj",
+};
+
+std::array<Bytes, 5> mounted;
+
+uint32_t ReadWord(const Bytes &bytes, size_t at)
+{
+    return uint32_t(bytes[at]) | (uint32_t(bytes[at + 1]) << 8) |
+           (uint32_t(bytes[at + 2]) << 16) | (uint32_t(bytes[at + 3]) << 24);
+}
+
+void WriteWord(Bytes &bytes, size_t at, uint32_t value)
+{
+    for (int i = 0; i < 4; ++i)
+        bytes[at + i] = uint8_t(value >> (i * 8));
+}
+
+void AppendWords(Bytes &bytes, std::initializer_list<uint32_t> words)
+{
+    size_t at = bytes.size();
+    bytes.resize(at + words.size() * 4);
+    for (uint32_t word : words)
+    {
+        WriteWord(bytes, at, word);
+        at += 4;
+    }
+}
+
+void Pad(Bytes &bytes, size_t alignment)
+{
+    bytes.resize((bytes.size() + alignment - 1) & ~(alignment - 1));
+}
+
+Bytes ReadChecked(const char *path, uint64_t offset, uint32_t size, uint32_t crc)
+{
+    Bytes bytes(size);
+    if (!ReiPan_FileReadAt(path, offset, bytes.data(), bytes.size()) ||
+        crc32(0, bytes.data(), size) != crc)
+        return {};
+    return bytes;
+}
+
+std::vector<File> NativeFiles(const Bytes &catalog)
+{
+    // Mount checks the size and checksum of this exact catalog before parsing it.
+    const uint32_t sizes = ReadWord(catalog, 0x10);
+    const uint32_t labels = ReadWord(catalog, 0x14);
+    const uint32_t stored = ReadWord(catalog, 0x18);
+    const uint32_t names = ReadWord(catalog, 0x1c);
+    const uint32_t sectors = ReadWord(catalog, 0x20);
+    const auto fits = [&](uint32_t offset, size_t length) {
+        return offset <= catalog.size() && length <= catalog.size() - offset;
+    };
+    if (ReadWord(catalog, 0) != CDDAT_FHD_MAGIC || ReadWord(catalog, 0x0c) != kNativeCount ||
+        !fits(sizes, kNativeCount * 4) || !fits(labels, kNativeCount) ||
+        !fits(stored, kNativeCount * 4) || !fits(names, kNativeCount * 8) ||
+        !fits(sectors, kNativeCount * 4))
+        return {};
+    const char *string_data = reinterpret_cast<const char *>(catalog.data());
+    std::vector<File> files(kNativeCount);
+    for (size_t i = 0; i < files.size(); ++i)
+    {
+        uint32_t folder = ReadWord(catalog, names + i * 8);
+        uint32_t name = ReadWord(catalog, names + i * 8 + 4);
+        if (folder >= catalog.size() || name >= catalog.size() ||
+            std::memchr(string_data + folder, 0, catalog.size() - folder) == nullptr ||
+            std::memchr(string_data + name, 0, catalog.size() - name) == nullptr)
+            return {};
+        files[i] = {string_data + folder, string_data + name,
+                    ReadWord(catalog, sizes + i * 4), ReadWord(catalog, stored + i * 4),
+                    ReadWord(catalog, sectors + i * 4), catalog[labels + i]};
+    }
+    return files;
+}
+
+bool HasCompleteArchive(const char *archive, const std::vector<File> &files)
+{
+    if (ReiPan_FileSize(archive) != int64_t(kArchiveSize))
+        return false;
+    int tail_files = 0;
+    for (const File &file : files)
+    {
+        if (file.size == kMissing)
+            continue;
+        if (file.Offset() + (file.stored >> 1) > kArchiveSize)
+            return false;
+        if (file.Offset() < kArchiveDirectorySize)
+            continue;
+
+        const char *ext = std::strrchr(file.name, '.');
+        const char *magic = ext == nullptr ? nullptr :
+            SDL_strcasecmp(ext, ".tm2") == 0 ? "TIM2" :
+            SDL_strcasecmp(ext, ".phf") == 0 ? "phf" :
+            SDL_strcasecmp(ext, ".pk4") == 0 ? "PK4" : nullptr;
+        char found[4];
+        if (magic == nullptr || (file.stored & 1) != 0 || file.size != (file.stored >> 1) ||
+            !ReiPan_FileReadAt(archive, file.Offset(), found, sizeof(found)) ||
+            std::memcmp(found, magic, sizeof(found)) != 0)
+            return false;
+        ++tail_files;
+    }
+    return tail_files == 95;
+}
+
+Bytes FontWidths(const Bytes &boot)
+{
+    constexpr size_t bias = 0xff000;
+    constexpr size_t pointers = 0x324c58 - bias;
+    Bytes widths;
+    widths.reserve(2100);
+    for (size_t bank = 0; bank < 10; ++bank)
+    {
+        const uint32_t address = ReadWord(boot, pointers + bank * 4);
+        if (address < bias || address - bias > boot.size() - 210 * 4)
+            return {};
+        for (size_t i = 0; i < 210; ++i)
+        {
+            const uint32_t value = ReadWord(boot, address - bias + i * 4);
+            if (value > 24)
+                return {};
+            widths.push_back(uint8_t(value));
+        }
+    }
+    return widths;
+}
+
+Bytes CaptionLayout()
+{
+    Bytes strings;
+    Bytes commands;
+    const auto label = [&](std::string_view name) {
+        AppendWords(commands, {1, 3, uint32_t(strings.size()), 0, 0});
+        strings.insert(strings.end(), name.begin(), name.end());
+        strings.push_back(0);
+    };
+    label("_RegistSprite_");
+    AppendWords(commands, {7, 8, 1, 0, 0, 0, kMissing, 0, 0, kMissing});
+    AppendWords(commands, {2, 1, 0});
+    constexpr std::string_view labels = "ABCDEFGHIJKLMNOPQRTUVWXYZ";
+    for (const char &name : labels)
+    {
+        label(std::string_view(&name, 1));
+        AppendWords(commands, {2, 1, 0});
+    }
+    Pad(strings, 4);
+    Bytes result;
+    AppendWords(result, {0x00643262, 16 + uint32_t(strings.size()), 16, 3 + 2 * uint32_t(labels.size())});
+    result.insert(result.end(), strings.begin(), strings.end());
+    result.insert(result.end(), commands.begin(), commands.end());
+    Pad(result, 16);
+    return result;
+}
+
+Bytes SubtitleTable(const Bytes &source, const std::vector<File> &native,
+                    const std::vector<int> &host_ids)
+{
+    constexpr int native_counts[] = {10, 40, 9, 7, 99};
+    constexpr int host_counts[] = {45, 40, 12, 7, 108};
+    Bytes result(20);
+    for (size_t kind = 0; kind < std::size(native_counts); ++kind)
+    {
+        const size_t table = ReadWord(source, kind * 4);
+        const size_t end = kind == 4 ? source.size() : ReadWord(source, (kind + 1) * 4);
+        const int actual = native_counts[kind];
+        const int count = host_counts[kind];
+        if (end > source.size() || table + actual * 4 > end)
+            return {};
+
+        const size_t dest_table = result.size();
+        WriteWord(result, kind * 4, uint32_t(dest_table));
+        result.resize(dest_table + count * 4);
+        for (int row = 0; row < actual; ++row)
+        {
+            const size_t start = ReadWord(source, table + row * 4);
+            const size_t next = row + 1 == actual ? end : ReadWord(source, table + (row + 1) * 4);
+            if (start < table + actual * 4 || start + 8 > next || next > end || (next - start) % 4 != 0)
+                return {};
+
+            size_t dest = result.size();
+            WriteWord(result, dest_table + row * 4, uint32_t(dest));
+            result.insert(result.end(), source.begin() + start, source.begin() + next);
+            const unsigned voice = source[start] | (unsigned(source[start + 1]) << 8);
+            if (voice >= 0x8000)
+                continue;
+            if (voice >= native.size() || (native[voice].size != kMissing && host_ids[voice] < 0))
+                return {};
+            const int mapped = native[voice].size == kMissing ? -1 : host_ids[voice];
+            result[dest] = uint8_t(mapped);
+            result[dest + 1] = uint8_t(uint16_t(mapped) >> 8);
+        }
+        if (count > actual)
+        {
+            const uint32_t blank = uint32_t(result.size());
+            AppendWords(result, {kMissing, 0x0000fffd});
+            for (int row = actual; row < count; ++row)
+                WriteWord(result, dest_table + row * 4, blank);
+        }
+    }
+    Pad(result, 16);
+    return result;
+}
+
+Bytes WriteCatalog(const std::vector<File> &files)
+{
+    constexpr uint32_t count = CD_FILE_DAT_NUM;
+    constexpr uint32_t sizes = sizeof(CDDAT_HEADER);
+    constexpr uint32_t labels = sizes + count * 4;
+    constexpr uint32_t stored = labels + ((count + 3) & ~3u);
+    constexpr uint32_t names = stored + count * 4;
+    constexpr uint32_t sectors = names + count * 8;
+    Bytes result(sectors + count * 4);
+
+    std::unordered_map<std::string_view, uint32_t> offsets;
+    const auto put_string = [&](std::string_view text) {
+        const auto [at, added] = offsets.try_emplace(text, uint32_t(result.size()));
+        if (added)
+        {
+            result.insert(result.end(), text.begin(), text.end());
+            result.push_back(0);
+        }
+        return at->second;
+    };
+    for (size_t i = 0; i < files.size(); ++i)
+    {
+        const File &file = files[i];
+        WriteWord(result, sizes + i * 4, file.size);
+        result[labels + i] = file.label;
+        WriteWord(result, stored + i * 4, file.stored);
+        WriteWord(result, names + i * 8, put_string(file.folder));
+        WriteWord(result, names + i * 8 + 4, put_string(file.name));
+        WriteWord(result, sectors + i * 4, file.sector);
+    }
+    const CDDAT_HEADER header = {CDDAT_FHD_MAGIC, 100, uint32_t(result.size()), int(count),
+                                 sizes, labels, stored, names, sectors, 1, {0x53484352, 0}};
+    std::memcpy(result.data(), &header, sizeof(header));
+    return result;
+}
+}
+
+bool Mount(const char *catalog, const char *archive, const char *boot)
+{
+    if (ReiPan_FileSize(catalog) != 276590 || ReiPan_FileSize(boot) != 2576344)
+        return false;
+    const Bytes fhd = ReadChecked(catalog, 0, 276590, 0xd9294c49);
+    const Bytes elf = ReadChecked(boot, 0, 2576344, 0xc4e40660);
+    if (fhd.empty() || elf.empty())
+        return false;
+    const std::vector<File> native = NativeFiles(fhd);
+    if (native.empty() || !HasCompleteArchive(archive, native))
+        return false;
+
+    const File &message_file = native[kMessageId];
+    const File &subtitle_file = native[kSubtitleId];
+    Bytes messages = ReadChecked(archive, message_file.Offset(), 210509, 0x6abbc77e);
+    const Bytes original_subtitles = ReadChecked(archive, subtitle_file.Offset(), 3288, 0xad0c57bb);
+    Bytes widths = FontWidths(elf);
+    if (messages.empty() || original_subtitles.empty() || widths.empty())
+        return false;
+    WriteWord(messages, 0x83 * 4, ReadWord(messages, 0x82 * 4));
+    Pad(messages, 16);
+    Bytes caption = CaptionLayout();
+
+    std::vector<File> files(CD_FILE_DAT_NUM);
+    std::vector<int> host_ids(kNativeCount, -1);
+    for (const CatalogRange &range : kCatalogRanges)
+    {
+        for (unsigned i = 0; i < range.count; ++i)
+        {
+            files[range.host + i] = native[range.native + i];
+            host_ids[range.native + i] = range.host + i;
+        }
+    }
+    Bytes subtitles = SubtitleTable(original_subtitles, native, host_ids);
+    if (subtitles.empty())
+        return false;
+
+    const char *const unavailable[] = {"LANG_SL_PK4", "LANG_SL_F_PK4", "LANG_SL_G_PK4",
+        "LANG_SL_S_PK4", "LANG_SL_I_PK4", "LANG_BG_PK4"};
+    for (size_t i = 0; i < std::size(unavailable); ++i)
+        files[LANG_SL_PK4 + i].name = unavailable[i];
+    const auto loose_file = [](const char *folder, const char *name, const Bytes &bytes,
+                               uint8_t label, uint32_t sector) {
+        return File{folder, name, uint32_t(bytes.size()), uint32_t(bytes.size() * 2), sector, label};
+    };
+    for (int i = MSG_OBJ; i <= MSG_I_OBJ; ++i)
+        files[i] = loose_file(message_file.folder, "reipan_msg.obj", messages,
+                              message_file.label, message_file.sector);
+    files[SUBTITLE_OBJ] = loose_file(subtitle_file.folder, "reipan_subtitle.obj", subtitles,
+                                    subtitle_file.label, subtitle_file.sector);
+    for (int i = CAPTION_PHF; i < CAPTION_PHF + 5; ++i)
+        files[i] = loose_file("bin/data/2ddata/b2d/", "reipan_caption.b2d", caption, 4, 0);
+
+    mounted = {WriteCatalog(files), std::move(widths), std::move(caption),
+               std::move(messages), std::move(subtitles)};
+    for (size_t i = 0; i < mounted.size(); ++i)
+        ReiPan_FileMapMemory(kVirtualPaths[i], mounted[i].data(), mounted[i].size());
+    SDL_Log("ReiPan: mounted the SLPS_255.44 Chinese catalog and all 95 appended resources");
+    return true;
+}
+
+const char *Resolve(std::string_view relative)
+{
+    if (mounted.front().empty())
+        return nullptr;
+    if (relative.starts_with("../"))
+        relative.remove_prefix(3);
+    for (size_t i = 0; i < mounted.size(); ++i)
+    {
+        if (relative == kPaths[i])
+            return kVirtualPaths[i];
+    }
+    return nullptr;
+}
+}
+
+#endif

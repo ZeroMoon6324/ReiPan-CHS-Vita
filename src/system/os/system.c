@@ -47,6 +47,7 @@
 #include "reipan/rendering/reipan_renderer.h" // PC: ReiPan_RendererEndFrame
 
 #include <SDL3/SDL_main.h>              // Windows GUI and console entry points
+#include <SDL3/SDL_messagebox.h>
 
 // ──────────────────────────────────────────────────────────────────────
 // Statics / globals
@@ -616,11 +617,11 @@ static int GameMain(void)
 {
     SYS_WRK *sys;
 
-    // PC: nothing of the game has run yet, and nothing does until it has its
-    // files: a player without them is asked first.
+#ifndef REIPAN_SLPS_25544_CHS
     while (ReiPan_RmlGameFilesTick() != 0)
     {
     }
+#endif
     ReiPan_PathLogDataRoot();
 
     InitMainSystem();
@@ -646,6 +647,15 @@ static int GameMain(void)
 int main(int, char **)
 {
     ReiPan_LogInit();
+#ifdef REIPAN_SLPS_25544_CHS
+    if (ReiPan_PathHasGameFiles() == 0)
+    {
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "零～刺青之声～  [ReiPan-SimplifiedChinese]",
+            "请将完整提取的日版汉化游戏文件放在程序同级的 binary 文件夹。\n"
+            "也可以把同一张 SLPS_255.44 日版汉化 ISO 直接放入 binary。", nullptr);
+        return 1;
+    }
+#endif
     return ReiPan_HostMain(GameMain);
 }
 

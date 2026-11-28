@@ -16,33 +16,26 @@ ReiPan 是《零～刺青之声～ / Fatal Frame III: The Tormented》的 PlaySt
 
 - 本分支仅提供 Windows 构建。
 - 游戏资源读取已转换为日版 NTSC-J，对应游戏编号 `SLPS-25544`，光盘启动文件为 `SLPS_255.44`。
-- 为了正常显示简体中文，**必须使用扑家汉化组制作的日版汉化 ISO**。本分支按该版本的字库、文字编码和资源布局适配。
+- 为了正常显示简体中文，**必须使用非高汉化团制作的日版汉化 ISO**。本分支按该版本的字库、文字编码和资源布局适配。
 
 ## 游戏文件
 
-请自行准备上述扑家汉化组的汉化 ISO。在仓库目录用 Python 3 运行以下命令，第二个参数指定一个尚不存在的数据输出目录。脚本以只读方式打开 ISO，在输出目录中生成端口所需的文件。
-
-```powershell
-python .\tools\prepare_slps25544.py "D:\游戏镜像\零~刺青之声汉化版Ver1.0.ISO" "D:\ReiPan\data"
-```
-
-0.1.0 beta 通过这个脚本准备 ISO 数据。将生成的 `data` 放在 EXE 旁，或在游戏数据选择界面选择该目录内的 `IMG_BD.BIN`。请保留生成的整个目录结构。
+请自行准备上述非高汉化团的汉化 ISO，并从中提取游戏文件。将完整光盘目录结构保留在程序的 `binary` 文件夹内，主要文件布局如下。
 
 ```text
-ReiPan/
+ReiPan-SimplifiedChinese/
 ├─ ReiPan-SimplifiedChinese.exe
-└─ data/
+└─ binary/
    ├─ IMG_BD.BIN
+   ├─ IOPRP300.IMG
+   ├─ SLPS_255.44
+   ├─ SYSTEM.CNF
    ├─ ZERO3.FHD
-   ├─ font_widths.bin
-   └─ bin/
-      └─ data/
-         ├─ 2ddata/b2d/reipan_caption.b2d
-         ├─ msg/reipan_msg.obj
-         └─ subtitle/reipan_subtitle.obj
+   ├─ ZEROIRX.DIL
+   └─ ZEROIRX.HIL
 ```
 
-脚本从日版汉化盘恢复完整的资源包，并生成端口使用的文件索引、字宽、消息、字幕表及字幕布局。补充字幕、日版事件资源映射和画面修复随 EXE 在运行时应用。选定数据后，程序会将路径保存在 `reipan.ini` 的 `[paths]` 配置项中。后续可通过设置菜单中的游戏数据文件夹选项修改路径。
+程序启动时自动读取同级 `binary`。若提取时遗漏了 `IMG_BD.BIN` 尾部的资源，也可把同一张汉化 ISO 放入 `binary`，由程序读取完整资源。
 
 ## 调试框
 
