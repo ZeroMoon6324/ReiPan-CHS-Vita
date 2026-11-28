@@ -692,9 +692,6 @@ bool MountSlpsImage(const std::string &path)
 
 bool MountSlpsRoot(const std::string &dir)
 {
-    if (LooksLikeDataRoot(dir))
-        return true;
-
     const std::string archive = ExistingIsoSpelling(dir + "IMG_BD.BIN");
     if (!archive.empty())
     {
@@ -1085,6 +1082,16 @@ int ReiPan_PathResolveData(const char *ps2_name, char *out, size_t out_size)
         return 0;
     }
 
+#ifdef REIPAN_SLPS_25544_CHS
+    // The extracted disc root contains only top-level files. Archive members
+    // must use the sectors from the mounted catalog, even if a loose file exists.
+    if (g_slps_ready && relative.find('/') == std::string::npos)
+    {
+        const std::string found = ExistingIsoSpelling(root + relative);
+        if (!found.empty())
+            return Emit(found, out, out_size);
+    }
+#else
     /*
      * Three spellings of the same file, all against the one root.  The ROM's
      * table is written relative to the ELF's directory, so every game path
@@ -1120,6 +1127,7 @@ int ReiPan_PathResolveData(const char *ps2_name, char *out, size_t out_size)
             return Emit(found, out, out_size);
         }
     }
+#endif
 
     if (out != nullptr && out_size != 0)
     {
