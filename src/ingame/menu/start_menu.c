@@ -2777,7 +2777,7 @@ void FinderModeWrkStart(FINDER_MODE_WRK *wrk, int group, int no)
     wrk->time_348 = 0;
     wrk->result = 0;
     wrk->time = 0;
-    wrk->hud_fade = GetPALMode() != 0 ? 0x32 : 0x3c;
+    wrk->hud_fade = (GetPALMode() != 0 ? 0x32 : 0x3c) * kGameTicksPerDiscFrame;
 }
 
 // ──────────────────────────────────────────────────────────────────────

@@ -81,6 +81,10 @@ option(REIPAN_SLPS_25544_CHS "Build for the adapted SLPS_255.44 Chinese game dat
 if(REIPAN_SLPS_25544_CHS)
     target_compile_definitions(ReiPan PRIVATE REIPAN_SLPS_25544_CHS=1)
 endif()
+option(REIPAN_NATIVE_60_HZ "Build the native 60 Hz gameplay timing candidate" OFF)
+if(REIPAN_NATIVE_60_HZ)
+    target_compile_definitions(ReiPan PRIVATE REIPAN_NATIVE_60_HZ=1)
+endif()
 add_dependencies(ReiPan compile_shaders)
 target_include_directories(ReiPan PRIVATE ${REIPAN_INCLUDE_DIRS})
 target_link_libraries(ReiPan PRIVATE

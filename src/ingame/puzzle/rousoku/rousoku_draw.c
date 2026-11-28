@@ -17,6 +17,7 @@
 #include "system/b2d/B2dCtl.h"                  // B2dGetDrawItem, B2dCtlFindItem / ByName
 #include "system/b2d/B2dSpr.h"                  // B2dSprSetDisp / SetRgb / GetPartData / FreezePartByName
 #include "system/b2d/BpCtl.h"                   // BpCtlGetHandleByFileNo, BpGetDrawHandle, B2dDrawSprite*
+#include "system/os/system.h"
 
 // ──────────────────────────────────────────────────────────────────────
 // Data
@@ -54,7 +55,7 @@ static const char rousoku_light_name[]    = "R_light";          // sdata 0x371e7
 #define ROUSOKU_ALPHA_SCALE     (1.0f / 128.0f)     // sdata 0x371e60 / 0x371e6c
 #define ROUSOKU_FLAME_PX        34.0f               // sdata 0x371e64: the flame's pivot
 #define ROUSOKU_FLAME_PY        31.0f               // sdata 0x371e68
-#define ROUSOKU_SWING_FRAMES    20.0f               // sdata 0x371e70
+#define ROUSOKU_SWING_FRAMES    (20.0f * kGameTicksPerDiscFrame) // sdata 0x371e70
 
 // The cursor glow: offset from the candle item, colour (alpha byte 0x80).
 #define ROUSOKU_LIGHT_DX        0x35

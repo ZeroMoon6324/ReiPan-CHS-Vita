@@ -16,6 +16,7 @@
 #include "ingame/menu/anim_2d.h"                // LayoutAnimStart, LayoutAnimGetState, LayoutAnimReset
 #include "ingame/subtitle/subtitle.h"           // SubTitleReq, SubTitleReq3D, SubTitleStop, SubTitleIsEnd
 #include "system/eeiop/stream_auto.h"           // StreamAutoPlay, StreamAutoFadeOut, StreamAutoIsPlaying
+#include "system/os/system.h"
 #include "system/pad/pad_ctrl.h"                // CheckPadTrgPlaySe, pad_key
 #include "ingame/menu/menu_mouse.h"    // PC: the mouse in menus
 
@@ -156,7 +157,7 @@ int TelTalkScript::WaitStart(int frames)
     if (WinClose() == 0)
         return 0;
 
-    wait = frames;
+    wait = frames * kGameTicksPerDiscFrame;
     return 1;
 }
 

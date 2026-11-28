@@ -13,6 +13,7 @@
 #include "ingame/sound/snd_ctrl.h"              // SndSePlay
 #include "main/gphase.h"                        // GetGPhaseCtrl, GPHASE_CTRL::SetNext
 #include "system/b2d/BpCtl.h"                   // BpCtlGetHandleByFileNo, BpCtlIsLoadEnd, BpCtlRelease, BpPlayLabel
+#include "system/os/system.h"
 #include "system/pad/pad_ctrl.h"                // CheckPadTrgPlaySe, CheckPadRptPlaySe, pad_key
 #include "ingame/menu/menu_mouse.h"    // PC: the mouse in menus
 
@@ -39,7 +40,7 @@ static const short rousoku_csr_nav[ROUSOKU_CELL_NUM][4] =
 #define ROUSOKU_CSR_RIGHT_CENTRE    17  // when the left ring has nothing movable
 
 #define ROUSOKU_MSG             0x74    // phase 12's message group; msg1 below
-#define ROUSOKU_SWING           20      // frames the shadow swings after a move
+#define ROUSOKU_SWING           (20 * kGameTicksPerDiscFrame)
 
 #define ROUSOKU_PHASE_SELECT    104
 #define ROUSOKU_PHASE_CHECK     105
@@ -348,7 +349,7 @@ int one_PzlRousoku_Check(void)
 {
     if (rousoku_board->IsBalanced() == 0)
     {
-        if ((float)rousoku_board->swing / 20.0f <= 0.9f)    // sdata 0x371e54 / 0x371e58
+        if ((float)rousoku_board->swing / ROUSOKU_SWING <= 0.9f)
         {
             GetGPhaseCtrl()->SetNext(ROUSOKU_PHASE_SELECT, 0);
             return 1;

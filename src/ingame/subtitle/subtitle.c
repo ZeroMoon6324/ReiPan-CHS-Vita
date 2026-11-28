@@ -271,23 +271,11 @@ void SubTitleMain(int subtitle_on, int check_disp)
                                SUBTITLE_MSG_COL, 1, SUBTITLE_ALPHA, subtitle_on);
     }
 
-    // The frame counts are authored at 60 Hz: PAL holds a line 5/6 as long.
-    ctrl->Counter++;
-    if (GetPALMode() != 0)
+    const int frames = GetPALMode() ? msg->Frame * 5 / 6 : msg->Frame;
+    if (++ctrl->Counter >= frames * kGameTicksPerDiscFrame)
     {
-        if (ctrl->Counter >= msg->Frame * 5 / 6)
-        {
-            ctrl->Counter = 0;
-            ctrl->MsgDataNo++;
-        }
-    }
-    else
-    {
-        if (ctrl->Counter >= msg->Frame)
-        {
-            ctrl->Counter = 0;
-            ctrl->MsgDataNo++;
-        }
+        ctrl->Counter = 0;
+        ctrl->MsgDataNo++;
     }
 
     switch (data->MsgData[ctrl->MsgDataNo].MsgId)
@@ -472,7 +460,7 @@ int SubTitleGetMsgId(void)
 
 int SubTitleGetCounter(void)
 {
-    return SubTitleCtrl.Counter;
+    return SubTitleCtrl.Counter / kGameTicksPerDiscFrame;
 }
 
 // FF3 0x00259668.

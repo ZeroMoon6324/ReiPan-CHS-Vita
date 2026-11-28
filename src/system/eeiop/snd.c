@@ -25,6 +25,7 @@
 #include "system/eeiop/spu_mem.h"       // SPUMemoryInit / GetSPUMemory / GetSPUEffectMemory
 #include "system/eeiop/spu_voice.h"     // InitSPUVoice / GetSPUVoiceCore / FreeSPUVoiceCore
 #include "system/eeiop/snd_pcmstream.h" // SndPCMStreamInit / SndPCMStreamMain
+#include "system/os/system.h"
 
 // SPU2 reverb work-area sizes per sceSdEffectAttr mode: OFF, ROOM, STUDIO_A,
 // STUDIO_B, STUDIO_C, HALL, SPACE, ECHO, DELAY, PIPE (same as FF2).
@@ -242,7 +243,8 @@ short SndGetFrameAddVol(int target, int now, int time)
     {
         return (short)diff;
     }
-    return (short)(diff / time);
+    const int step = (diff / time) / kGameTicksPerDiscFrame;
+    return (short)(step != 0 ? step : (diff < 0 ? -1 : 1));
 }
 
 // ──────────────────────────────────────────────────────────────────────────

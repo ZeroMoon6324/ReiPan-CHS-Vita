@@ -837,7 +837,7 @@ void PlyrShotJudge(char lens)
     }
 
     if (w288->sp_cnt != 0)
-        GetPhotoModeWrk220()->se7_wait = 2;
+        GetPhotoModeWrk220()->se7_wait = 2 * kGameTicksPerDiscFrame;
 }
 
 // The finder mode's hit effect: a plain shot's screen effect (label 1 for

@@ -1131,7 +1131,7 @@ void FilamentDraw(float x, float y, FILAMENT_WRK *w, int alpha)
 
 void PhotoChargerWork(PHOTO_CHARGER *w, int real)
 {
-    if (real && w->charge.val == 7)
+    if (real && w->charge.val == 7 * kGameTicksPerDiscFrame)
         PhotoModeSePlay(0x12, 100, 0x1000);
 
     if (w->se0_wait > 0)
@@ -1149,7 +1149,7 @@ void PhotoChargerWork(PHOTO_CHARGER *w, int real)
 
     if (w->charge.Work())
     {
-        w->flash.Req(GetPALMode() ? 12 : 15, 1, 0);
+        w->flash.Req((GetPALMode() ? 12 : 15) * kGameTicksPerDiscFrame, 1, 0);
         w->ready = 1;
     }
     w->flash.Work();
@@ -1160,7 +1160,7 @@ void PhotoChargerWork(PHOTO_CHARGER *w, int real)
 
 void PhotoChargerInit(PHOTO_CHARGER *w, short time)
 {
-    w->charge_time    = time;
+    w->charge_time    = time * kGameTicksPerDiscFrame;
     w->ready          = 0;
     w->flash.val      = 50;
     w->flash.speed    = 0;
@@ -1209,7 +1209,7 @@ u_char FilmGetChargeTime(void)
 
 void PhotoChargerSetSe0Wait(PHOTO_CHARGER *w, short wait)
 {
-    w->se0_wait = wait;
+    w->se0_wait = wait * kGameTicksPerDiscFrame;
 }
 
 // ──────────────────────────────────────────────────────────────────────

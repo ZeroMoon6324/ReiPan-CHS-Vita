@@ -201,6 +201,7 @@ void EventAfterLoad(void)
 {
     EvCtrlCenterFromSave();
     EvExeCtrlFromSave();
+    EvTimerRestoreClock();
 }
 
 // ──────────────────────────────────────────────────────────────────────
@@ -217,5 +218,6 @@ void EventEnd(void)
 // FF3 0x0019ba28: after the copy, the game goes on with addresses.
 void EventAfterSave(void)
 {
-    EventAfterLoad();
+    EvCtrlCenterFromSave();
+    EvExeCtrlFromSave();
 }

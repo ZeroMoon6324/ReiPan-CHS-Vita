@@ -435,7 +435,7 @@ static u_int EneSysCount(void)
 
 void EneMahi0Req(ENE_WRK *ene, float frames)
 {
-    ene->mahi_time[0] = (short)(int)frames;
+    ene->mahi_time[0] = (int)frames * kGameTicksPerDiscFrame;
     ene->mahi_start[0] = EneSysCount();
     ene->flags |= 1;
     SetEneMahiMode(ene, 1.0f, 0.95f, 0.0f);
@@ -462,7 +462,7 @@ void EneMahi0End(ENE_WRK *ene, int fx)
 
 void EneSetStepReq(ENE_WRK *ene, short frames, float rate)
 {
-    ene->step_time = frames;
+    ene->step_time = frames > 0 ? frames * kGameTicksPerDiscFrame : frames;
     ene->step_req = rate;
 }
 
@@ -480,7 +480,7 @@ static void EneMahi1Ctrl(ENE_WRK *ene)
 
 void EneMahi1Req(ENE_WRK *ene, short frames, float rate)
 {
-    ene->mahi_time[1] = frames;
+    ene->mahi_time[1] = frames * kGameTicksPerDiscFrame;
     ene->mahi1_rate = rate;
     ene->mahi_start[1] = EneSysCount();
     ene->flags |= 2;
@@ -518,7 +518,7 @@ static void EneMahi2Ctrl(ENE_WRK *ene)
 
 void EneMahi2Req(ENE_WRK *ene, float frames)
 {
-    ene->mahi_time[2] = (short)(int)frames;
+    ene->mahi_time[2] = (int)frames * kGameTicksPerDiscFrame;
     ene->mahi_start[2] = EneSysCount();
     ene->flags |= 4;
     SetEneMahiMode(ene, 0.1f, 0.82f, 1.0f);
@@ -869,17 +869,12 @@ static void EneHpRegen(ENE_WRK *ene)
     }
 
     cnt = ene->regen_cnt;
-    wait = ene->dat->regen_wait;
-    if (GetPALMode() == 0)
-    {
-        if ((u_int)(wait * 30) <= cnt)
-            ene->regen_acc += ene->dat->regen;
-    }
-    else
-    {
-        if ((u_int)(wait * 25) <= cnt)
-            ene->regen_acc += ene->dat->regen;
-    }
+    // Health is awarded in whole disc frames, including the per-frame cap.
+    if (cnt % kGameTicksPerDiscFrame != 0)
+        return;
+    wait = ene->dat->regen_wait * (GetPALMode() == 0 ? 30 : 25);
+    if ((u_int)wait <= cnt / kGameTicksPerDiscFrame)
+        ene->regen_acc += ene->dat->regen;
 
     acc = ene->regen_acc;
     if (0.0f < acc)

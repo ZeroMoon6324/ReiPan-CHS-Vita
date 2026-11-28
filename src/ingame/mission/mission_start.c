@@ -104,7 +104,7 @@ int one_Story_Mission_St(void)
     case MISSION_START_HOLD:
         leaf->state_wrk = (short)((short)leaf->state_wrk + 1);
         cnt = (short)leaf->state_wrk;
-        if (cnt >= MissionStartSecond() * 2) {      /* FF3: 60 NTSC, 50 PAL */
+        if (cnt >= MissionStartSecond() * 2 * kGameTicksPerDiscFrame) {
             leaf->state_cnt = MISSION_START_PLAY;
         }
         break;

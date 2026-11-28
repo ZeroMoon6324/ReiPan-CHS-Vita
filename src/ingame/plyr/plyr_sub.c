@@ -1357,7 +1357,7 @@ void PlyrCrawlSeTimer(float speed)
     if ((ingame_wrk.plyr_wrk->flags & PLYR_FLG_8000000) == 0)
         return;
 
-    d = speed * step;
+    d = speed * step / kGameTicksPerDiscFrame;
     if (100.0f < plyr_crawl_se_dist + d)
     {
         plyr_crawl_se_dist = plyr_crawl_se_dist + (d - 100.0f);
@@ -1576,7 +1576,7 @@ void PlyrMoveDirCtrl(void)
                 RotLimitChk(&d);
                 rot[0] = (d * (10.0f - plyr->ease_time)) / 10.0f + plyr->ease_from;
                 RotLimitChk(&rot[0]);
-                plyr->ease_time -= PlyrGaugeTimeStep(GetAlbumSaveDisp());
+                plyr->ease_time -= PlyrGaugeTimeStep(GetAlbumSaveDisp()) / kGameTicksPerDiscFrame;
                 return;
             }
             plyr->ease_time = 0.0f;
@@ -1670,13 +1670,13 @@ void PlyrTankMoveCtrl(void)
     switch (dir)
     {
     case 1: case 2: case 3:
-        plyr->turn[1] = 0.0733038262f;  // 4.2 degrees
+        plyr->turn[1] = 0.0733038262f / kGameTicksPerDiscFrame;
         break;
     case 4:
         PlyrTurnStart(plyr->rot[1] + 3.14159274f, plyr);
         break;
     case 5: case 6: case 7:
-        plyr->turn[1] = -0.0733038262f;
+        plyr->turn[1] = -0.0733038262f / kGameTicksPerDiscFrame;
         break;
     }
     RotLimitChk(&plyr->turn[1]);
@@ -1906,7 +1906,7 @@ void PlyrCrawlMove(void)
         turn = CheckPadNowPlaySe(pad_key[PAD_KEY_05], -1, 0) ? 0.0698131695f : 0.0383972414f;
         turn *= fx;
     }
-    plyr->turn[1] = turn * 0.600000024f;
+    plyr->turn[1] = turn * 0.600000024f / kGameTicksPerDiscFrame;
     RotLimitChk(&plyr->turn[1]);
 
     if (ingame_wrk.plyr_wrk->status == 4)
@@ -2257,7 +2257,7 @@ void PlyrTurnStart(float dir, PLYR_WRK *plyr)
         if (t != 0.0f)
         {
             ingame_wrk.plyr_wrk->flags2 |= 0x400;
-            plyr->_000 = t;
+            plyr->_000 = t * kGameTicksPerDiscFrame;
             return;
         }
     }
@@ -2341,7 +2341,7 @@ void PlyrQuickTurnCtrl(PLYR_WRK *plyr)
     u_long f2;
     float  add;
 
-    if (plyr->_000 <= step)
+    if (plyr->_000 <= step * kGameTicksPerDiscFrame)
     {
         ingame_wrk.plyr_wrk->flags2 &= ~(u_long)0x3f800;
         ingame_wrk.plyr_wrk->flags2 &= ~(u_long)0xf;
@@ -2359,7 +2359,7 @@ void PlyrQuickTurnCtrl(PLYR_WRK *plyr)
         add = 0.0604152419f;
     else
         add = 0.34906584f;
-    ingame_wrk.plyr_wrk->rot[1] += add;
+    ingame_wrk.plyr_wrk->rot[1] += add / kGameTicksPerDiscFrame;
     RotLimitChk(&ingame_wrk.plyr_wrk->rot[1]);
 }
 
@@ -2492,7 +2492,7 @@ void PlyrMotMoveGet(void)
         {
             plyr->move[0] = 0.0f;
             plyr->move[1] = 0.0f;
-            plyr->move[2] = PlyrGaugeTimeStep(GetAlbumSaveDisp()) * 0.300000012f;
+            plyr->move[2] = PlyrGaugeTimeStep(GetAlbumSaveDisp()) * 0.300000012f / kGameTicksPerDiscFrame;
         }
         else
         {

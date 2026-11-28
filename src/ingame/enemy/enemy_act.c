@@ -767,7 +767,7 @@ void EJobC01(ENEALG_WRK *alg)
     switch (alg->pos_no)
     {
     case 0:
-        t = (u_int)(int)((float)EaGetU8(alg) / GetFrameTimeScale()) & 0xff;
+        t = (u_int)((float)EaGetU8(alg) / GetFrameTimeScale());
         if (t == 0)
             t = 1;
         alg->pos_no++;
@@ -2823,7 +2823,7 @@ void EJobM0C(ENEALG_WRK *alg)
     float         a;
 
     v[2] = Get2PLength(plyr->pos, ene->pos);
-    n = (int)((u_int)(int)((float)time / GetFrameTimeScale()) & 0xffff);
+    n = (int)((float)time / GetFrameTimeScale());
     if (n == 0)
         n = 1;
 

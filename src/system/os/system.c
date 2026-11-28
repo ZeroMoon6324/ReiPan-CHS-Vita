@@ -69,7 +69,7 @@ static u_long display_480p[2] = { SCE_GS_SET_DISPLAY(310, 57, 1, 0, 1279, 447),
 static float frame_time_scale_60 = 1.0f;    // sdata 0x372648
 static float frame_time_scale_50 = 1.2f;    // sdata 0x37264c
 
-static int SYSTEM_VBLANK_WAIT_NUM = 2;      // sdata 0x372658: V-blanks per frame
+static int SYSTEM_VBLANK_WAIT_NUM = kGameVBlanksPerTick;
 static int vblank_sema;                     // sbss  0x373994
 static sceDmaChan *dma_vif1;                // sbss  0x373980: channel 1, cached by PacketBufKick
 
@@ -437,11 +437,11 @@ float GetFrameTimeScale(void)
     switch ((char)GetSysWrk()->video_mode)
     {
     case VIDEO_MODE_PAL:
-        return frame_time_scale_50;
+        return frame_time_scale_50 / kGameTicksPerDiscFrame;
     case VIDEO_MODE_NTSC:
     case VIDEO_MODE_DTV480P:
     default:
-        return frame_time_scale_60;
+        return frame_time_scale_60 / kGameTicksPerDiscFrame;
     }
 }
 
@@ -589,7 +589,7 @@ void SYS_WRK::CheckSoftReset()
 
 int SYS_WRK::IsSoftResetCountOver()
 {
-    return sreset_count > 59;
+    return sreset_count >= 60 * kGameTicksPerDiscFrame;
 }
 
 // ──────────────────────────────────────────────────────────────────────
@@ -706,7 +706,7 @@ void InitVBlank(void)
 {
     struct SemaParam semap;
 
-    SetVBlankWaitNum(2);
+    SetVBlankWaitNum(kGameVBlanksPerTick);
     semap.initCount = 0;
     semap.maxCount  = 0x7fffffff;
     vblank_sema = CreateSema(&semap);
@@ -766,7 +766,7 @@ void WaitVBlank(void)
     // this a frame that overran by a little and then waited out the next
     // field read as a frame that took that long to compute.
     wait_start = ReiPan_ProfilerNow();
-    waits = 1;
+    waits = 0;
     if (remain > 0)
     {
         waits += remain;
@@ -776,7 +776,11 @@ void WaitVBlank(void)
             WaitSema(vblank_sema);
         } while (remain != 0);
     }
-    WaitSema(vblank_sema);
+    if (kGameTicksPerDiscFrame == 1 || count < target)
+    {
+        ++waits;
+        WaitSema(vblank_sema);
+    }
     ReiPan_ProfilerRecordVblankPacing(ReiPan_ProfilerNow() - wait_start,
                                       count, waits, target);
 

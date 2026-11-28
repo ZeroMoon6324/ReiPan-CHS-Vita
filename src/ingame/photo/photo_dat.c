@@ -174,7 +174,7 @@ static void PhotoFlashStart(void)
 
     photo_datObjSealGhostDrawLock();
     fast = (ingame_wrk.plyr_wrk->flags & PLYR_FLG_000020) != 0;
-    photo_wrk.cnt = fast ? 0x14 : 0x3c;
+    photo_wrk.cnt = (fast ? 0x14 : 0x3c) * kGameTicksPerDiscFrame;
     LocalCopyLtoL(3, PHOTO_DISP_PAGE, 0x3480);
     LocalCopyLtoL(0, PHOTO_DRAW_PAGE, PHOTO_DISP_PAGE);
     ScreenFlashWhite(fast ? 0x13 : 0x3b);
@@ -213,7 +213,7 @@ static int PhotoHintDraw(int step, int alpha)
             else if (kind == 1)
                 flags = 3;
 
-            a = PhotoHintAlpha(step, photo_wrk.cnt, 0x80);
+            a = PhotoHintAlpha(step, photo_wrk.cnt / kGameTicksPerDiscFrame, 0x80);
             if (photo_wrk.cur->type == 3)
             {
                 flags |= 4;
@@ -283,7 +283,7 @@ static int PhotoStepFlash(void)
 
         photo_datObjSealGhostDrawLock();
         fast = (ingame_wrk.plyr_wrk->flags & PLYR_FLG_000020) != 0;
-        photo_wrk.cnt = fast ? 0x14 : 0x3c;
+        photo_wrk.cnt = (fast ? 0x14 : 0x3c) * kGameTicksPerDiscFrame;
         LocalCopyLtoL(3, PHOTO_DISP_PAGE, 0x3480);
         ScreenFlashWhite(fast ? 0x13 : 0x3b);
         photo_wrk.mode = 3;
@@ -338,7 +338,7 @@ static int PhotoStepDevelop(void)
         else
         {
             photo_wrk.mode = 8;
-            photo_wrk.cnt = 0x32;
+            photo_wrk.cnt = 0x32 * kGameTicksPerDiscFrame;
             PhotoModeSePlay(8, 100, 0x1000);
             if (photo_wrk.cur->_2c >= 0)
             {
@@ -358,13 +358,13 @@ static int PhotoStepDevelop(void)
 
 static int PhotoStepHintIn(void)
 {
-    PhotoHintDraw(0, photo_wrk.cnt * 2);
+    PhotoHintDraw(0, photo_wrk.cnt * 2 / kGameTicksPerDiscFrame);
     if (photo_wrk.cnt-- < 1)
     {
         if (photo_wrk.stream < 0 || StreamAutoIsPlaying(photo_wrk.stream) == 0)
         {
             photo_wrk.mode = 9;
-            photo_wrk.cnt = 0x32;
+            photo_wrk.cnt = 0x32 * kGameTicksPerDiscFrame;
         }
         else
         {
@@ -389,10 +389,10 @@ static int PhotoStepHintMsg(void)
         done = photo_wrk.cnt < 1;
         photo_wrk.cnt--;
         if (done)
-            photo_wrk.cnt = 0x32;
+            photo_wrk.cnt = 0x32 * kGameTicksPerDiscFrame;
         PhotoZbufRefresh();
     }
-    else if (photo_wrk.cnt == 0x32)
+    else if (photo_wrk.cnt == 0x32 * kGameTicksPerDiscFrame)
     {
         photo_wrk.layout = LayoutAnimStart(5, 0);
         Anim2dMsgSet(photo_wrk.cur->_24[0], photo_wrk.cur->_24[1]);
@@ -403,7 +403,7 @@ static int PhotoStepHintMsg(void)
     {
         done = 1;
         LayoutAnimReset(photo_wrk.layout);
-        photo_wrk.cnt = 0x32;
+        photo_wrk.cnt = 0x32 * kGameTicksPerDiscFrame;
         photo_wrk.layout = -1;
     }
 
@@ -429,7 +429,7 @@ static int PhotoStepHintMsg(void)
 
 static int PhotoStepHintOut(void)
 {
-    PhotoHintDraw(2, 100 - photo_wrk.cnt * 2);
+    PhotoHintDraw(2, 100 - photo_wrk.cnt * 2 / kGameTicksPerDiscFrame);
     if (photo_wrk.cnt-- < 1)
     {
         if (photo_wrk.hint_tex != nullptr)
@@ -451,7 +451,7 @@ static int PhotoStepSealBurnStart(void)
     DispPhotoFrame1(PHOTO_FRAME_X, PHOTO_FRAME_Y, 3, 100);
     if (photo_wrk.cnt-- < 1)
     {
-        photo_wrk.cnt = 0x32;
+        photo_wrk.cnt = 0x32 * kGameTicksPerDiscFrame;
         photo_wrk.mode = 0xc;
         EffSealDoorBurnLoad(0);
         PhotoObjHoldAlpha();
@@ -467,7 +467,7 @@ static int PhotoStepSealBurnWait(void)
     if (EffSealDoorBurnIsEnd())
     {
         EffSealDoorBurnRelease();
-        photo_wrk.cnt = 10;
+        photo_wrk.cnt = 10 * kGameTicksPerDiscFrame;
         photo_wrk.mode = 0xe;
         eff_wrk._18 = 1;
     }
@@ -507,7 +507,7 @@ static int PhotoStepCapture(void)
     {
         photo_wrk.mode = 0xb;
     }
-    photo_wrk.cnt = 10;
+    photo_wrk.cnt = 10 * kGameTicksPerDiscFrame;
     return 0;
 }
 
@@ -564,7 +564,7 @@ static int PhotoStepEnd(void)
     FinderViewCameraCtrl();
     EnemyMain();
 
-    if (photo_wrk.cnt == 10)
+    if (photo_wrk.cnt == 10 * kGameTicksPerDiscFrame)
     {
         LocalCopyLtoL(0, PHOTO_DRAW_PAGE, PHOTO_DISP_PAGE);
         photo_wrk.bits |= PHOTO_BIT_END;

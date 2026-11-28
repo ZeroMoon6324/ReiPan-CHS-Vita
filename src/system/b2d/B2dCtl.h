@@ -108,7 +108,7 @@ struct B2D_PART
     /* 0x04 */ int      value;
     /* 0x08 */ u_short  type;           // 0 int, 1 float, 3 RGBA bytes (B2dPartStep)
     /* 0x0a */ u_short  flags;          // bit 0: frozen, skipped by B2dItemStep / B2dCtlRewind (B2dSprFreeze*)
-    /* 0x0c */ int      frames;         // frames played of the current key
+    /* 0x0c */ int      frames;         // game ticks played of the current key
     /* 0x10 */ B2D_KEY *keys;
     /* 0x14 */ B2D_KEY *cur;            // key being played; nullptr when the part stopped
 };

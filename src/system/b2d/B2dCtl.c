@@ -10,6 +10,7 @@
 #include "common/reipan_stub.h"
 #include "system/b2d/B2dCtl.h"
 #include "system/b2d/B2dSpr.h"          // B2dSin, B2dRotatePoints
+#include "system/os/system.h"
 #include "reipan/io/reipan_menu_mouse.h" // PC: ReiPan_MenuMouseNoteItem
 
 B2D_ENTRY b2d_entry[B2D_ENTRY_MAX];     // 0x373f40
@@ -487,7 +488,7 @@ void B2dCtlRewind(int handle)
                 part->value  = key->value;
                 part->cur    = key;
                 part->start  = key->value;
-                part->frames = key->frames;
+                part->frames = key->frames * kGameTicksPerDiscFrame;
             }
         }
     }
@@ -559,11 +560,13 @@ static int B2dPartLerpRgba(B2D_PART *part, int num, int den)
 int B2dPartStep(B2D_PART *part)
 {
     B2D_KEY *key = part->cur;
+    const int duration = key->frames * kGameTicksPerDiscFrame;
     int      num = 0;
     int      den = 0;
 
-    part->frames++;
-    if (part->frames >= key->frames)
+    // A seek still selects the original whole-frame pose.
+    part->frames += b2d_play_mode & 4 ? 1 : kGameTicksPerDiscFrame;
+    if (part->frames >= duration)
     {
         part->frames = 0;
         part->start  = key->value;
@@ -576,16 +579,16 @@ int B2dPartStep(B2D_PART *part)
     {
     case 1:
         num = part->frames;
-        den = key->frames;
+        den = duration;
         break;
     case 2:
         return 0;
     case 3:
-        num = 0x1000 - B2dSin(((part->frames * 0x400 / key->frames) >> 2) + 0x100);
+        num = 0x1000 - B2dSin(((part->frames * 0x400 / duration) >> 2) + 0x100);
         den = 0x1000;
         break;
     case 4:
-        num = B2dSin((part->frames * 0x400 / key->frames) >> 2);
+        num = B2dSin((part->frames * 0x400 / duration) >> 2);
         den = 0x1000;
         break;
     default:
@@ -601,6 +604,8 @@ int B2dPartStep(B2D_PART *part)
         break;
     case 1:
     {
+        if (den == 0)
+            break;
         float from, to, now;
 
         memcpy(&from, &part->start, sizeof(from));
@@ -656,11 +661,11 @@ int B2dItemStep(B2D_ITEM *item, int frame)
                         break;
                     next = key->next;
                 }
-                part->frames = (int)rest;
+                part->frames = (int)rest * kGameTicksPerDiscFrame;
             }
             else
             {
-                part->frames = frame;
+                part->frames = frame * kGameTicksPerDiscFrame;
             }
         }
 

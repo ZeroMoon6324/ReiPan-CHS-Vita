@@ -27,6 +27,8 @@ typedef struct                          // 0x10
     /* 0x4 */ u_int  timer;
     /* 0x8 */ int    req_event_id;
     /* 0xc */ u_char req_state;
+    /* 0xd */ u_char deadline_subframe;
+    /* 0xe */ u_short saved_clock_phase; // block clock marker in slot 0
 } REGIST_TIMER;
 
 #define REGIST_TIMER_MAX 30
@@ -48,6 +50,7 @@ static_assert(offsetof(EV_TIMER_CTRL, regist_timer) == 0x4, "EV_TIMER_CTRL.regis
 
 int  EvTimerCtrlSaveGet(void **addr);   // FF3 0x0019ca60: save block 10 {0x3e65e0, 0x1e4}
 void EvTimerCtrlInit(void);             // FF3 0x0019ca78: EventInit
+void EvTimerRestoreClock(void);
 void EvTimerMain(void);                 // FF3 0x0019cae0: EventMain, every in-game frame
 
 // Post state to req_event_id once timer frames of play have passed (the

@@ -852,7 +852,9 @@ static void SceneMdlUpdate(SCN_MDL *m)
     mdl->SetMatrix(sc->world);
     if (m->mot != nullptr)
     {
-        mdl->SetFrame(sc->fod_ctrl.float_now_frame - 1.0f);    // sdata 0x3720f4
+        const float last_frame = (float)sc->fod_ctrl.frame_max;
+        const float frame = sc->fod_ctrl.float_now_frame;
+        mdl->SetFrame((frame < last_frame ? frame : last_frame) - 1.0f);
     }
     m->mdl_alpha &= 0x7fffffff;
     mdl->SetAlpha((u_char)m->mdl_alpha);
@@ -1594,13 +1596,20 @@ static void SceneRenewEnvironment(SCENE_CTRL *sc, float *offset)
         next = fc->fod_light;
         FodGetToSgLight(&cur, fc->lit_frame, offset);
         FodGetToSgLight(&next, fc->lit_frame_next, offset);
-        SceneLightInterp(fc->float_now_frame, &fc->fod_light, &cur, &next);
+        const int frame = (int)fc->float_now_frame;
+        t = fc->float_now_frame - (float)frame;
+        if (kGameTicksPerDiscFrame > 1 && !GetPALMode())
+        {
+            // Japanese FOD camera and light records can cut on any frame.
+            // Hold their authored sample through the second game tick.
+            t = 0.0f;
+        }
+        SceneLightInterp((float)frame + t, &fc->fod_light, &cur, &next);
 
         cur_cam  = sc->CameraData;
         next_cam = sc->CameraData;
         FodGetCamData(&cur_cam, fc->cam_frame, offset);
         FodGetCamData(&next_cam, fc->cam_frame_next, offset);
-        t = fc->float_now_frame - (float)(int)fc->float_now_frame;
         sceVu0InterVector(sc->CameraData.vPosition, next_cam.vPosition, cur_cam.vPosition, t);
         sceVu0InterVector(sc->CameraData.vTarget, next_cam.vTarget, cur_cam.vTarget, t);
         u = 1.0f - t;                   // sdata 0x37239c

@@ -579,7 +579,7 @@ static int MissionClearDrawClearTime(const B2D_HOOK_ARGS *args)
     SetCurColorPacked((u_int)args->t3);
     pos[0] += (float)xy[0];
     pos[1] += (float)xy[1];
-    PlayTimeToHms(hms, (u_int)wrk->time_348);
+    PlayTimeToHms(hms, (u_int)(wrk->time_348 / kGameTicksPerDiscFrame));
     StartMenuDrawTime(hms, pos, (int)args->stack[2], 1);
     SetDefaultGsDrawState();
     return 0;
@@ -658,7 +658,7 @@ int init_Story_Mission_End(void)
         GetGPhaseCtrl()->leaf->state_cnt = 1;
     }
 
-    second = MissionEndSecond();
+    second = MissionEndSecond() * kGameTicksPerDiscFrame;
     cnt = (short)GetGPhaseCtrl()->leaf->state_wrk + 1;
     if (cnt < 0) {
         cnt = 0;
@@ -668,12 +668,12 @@ int init_Story_Mission_End(void)
     GetGPhaseCtrl()->leaf->state_wrk = (short)cnt;
 
     cnt = (short)GetGPhaseCtrl()->leaf->state_wrk;
-    SndSetVolume(0, OptionGetSndVolume0() * (MissionEndSecond() - cnt) / MissionEndSecond());
+    SndSetVolume(0, OptionGetSndVolume0() * (second - cnt) / second);
 
     if (MissionEndIsLoaded() == 0) {
         return 0;
     }
-    if ((short)GetGPhaseCtrl()->leaf->state_wrk < MissionEndSecond()) {
+    if (cnt < second) {
         return 0;
     }
     if (StreamAutoIsAllStop() == 0) {

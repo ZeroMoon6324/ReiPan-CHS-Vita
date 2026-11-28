@@ -28,6 +28,14 @@
 #define VIDEO_MODE_PAL      3       // SCE_GS_PAL
 #define VIDEO_MODE_DTV480P  0x50    // SCE_GS_DTV480P
 
+// NTSC gameplay data measures intervals in 30 Hz frames.
+#ifdef REIPAN_NATIVE_60_HZ
+inline constexpr int kGameTicksPerDiscFrame = 2;
+#else
+inline constexpr int kGameTicksPerDiscFrame = 1;
+#endif
+inline constexpr int kGameVBlanksPerTick = 2 / kGameTicksPerDiscFrame;
+
 // The system work block, a function-local static of GetSysWrk (bss 0x41e4b0).
 // FF3 made it a C++ object: InitSysWrk is its constructor and the soft-reset /
 // language helpers are its members.
@@ -89,7 +97,7 @@ void  SetGsResetGraph(int video_mode, int n);
 void  SetPCRTC(u_int frame, int video_mode);
 void  SwapDBuff(void);
 int   GetPALMode(void);
-float GetFrameTimeScale(void);          // 1.2 in PAL (60/50), else 1.0
+float GetFrameTimeScale(void);          // duration of a game tick in disc frames
 void  ChangeVideoMode(u_char mode);
 void  InitVBlank(void);
 void  SystemSetVCallback(void);

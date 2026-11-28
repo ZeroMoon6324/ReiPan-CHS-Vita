@@ -68,6 +68,7 @@
 #include "ingame/event/prg/ev_open.h"           // EventSetOpenCondition
 #include "ingame/event/prg/ev_se.h"             // the event SE files
 #include "ingame/event/prg/ev_timer.h"          // EvTimerRegist
+#include "system/os/system.h"
 #include "ingame/camera/finder_camera.h"        // FINDER_MODE_WRK
 #include "ingame/story_menu_photo.h"            // DocFlagSet, DocFlagClear, DocGetMsgType
 #include "ingame/story_develop.h"               // DevelopReq, DevelopFilm*
@@ -1080,6 +1081,14 @@ int EvEvStop(EV_EXE_CTRL *ctrl)
     } else {
         if (GetEvWrkWaitFlg() != 0) {
             return 0;
+        }
+        if (kGameTicksPerDiscFrame > 1) {
+            // This command owns process until it finishes. Keep the saved
+            // duration in disc frames and store its fractional step here.
+            if (++ctrl->process < kGameTicksPerDiscFrame) {
+                return 0;
+            }
+            ctrl->process = 0;
         }
         left = ctrl->stop_timer - 1;
     }

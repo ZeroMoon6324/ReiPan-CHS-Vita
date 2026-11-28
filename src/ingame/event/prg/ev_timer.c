@@ -11,6 +11,7 @@
  *  (ROM behaviour, kept).
  * ======================================================================== */
 #include "ingame/event/prg/ev_timer.h"
+#include "system/os/system.h"
 
 #include "ingame/event/prg/ev_change.h"         // GetEvWrkWaitFlg, Req_CompulsionSetEventState
 
@@ -23,6 +24,9 @@
 // ──────────────────────────────────────────────────────────────────────
 
 static EV_TIMER_CTRL ev_timer_ctrl;     // bss 0x3e65e0
+static unsigned char timer_subframe;
+static bool check_restored_deadline;
+static constexpr u_short kSavedClockMarker = 0x6bd4;
 
 static void  RegistTimerInit(REGIST_TIMER *timer);
 static void  EvTimerCount(void);
@@ -35,6 +39,8 @@ static u_int CalTimerFill(u_int timer);
 
 int EvTimerCtrlSaveGet(void **addr)
 {
+    ev_timer_ctrl.regist_timer[0].saved_clock_phase =
+        kGameTicksPerDiscFrame == 1 ? 0 : kSavedClockMarker | timer_subframe;
     *addr = &ev_timer_ctrl;
     return sizeof(ev_timer_ctrl);
 }
@@ -47,10 +53,23 @@ void EvTimerCtrlInit(void)
     int i;
 
     ev_timer_ctrl.event_timer = 0;
+    timer_subframe = 0;
+    check_restored_deadline = false;
     for (i = 0; i < REGIST_TIMER_MAX; i++)
     {
         RegistTimerInit(&ev_timer_ctrl.regist_timer[i]);
+        ev_timer_ctrl.regist_timer[i].saved_clock_phase = 0;
     }
+}
+
+void EvTimerRestoreClock(void)
+{
+    const u_short phase = ev_timer_ctrl.regist_timer[0].saved_clock_phase;
+    const bool native_save = (phase & ~1) == kSavedClockMarker;
+    timer_subframe = native_save ? (phase & 1) % kGameTicksPerDiscFrame : 0;
+    check_restored_deadline = native_save && kGameTicksPerDiscFrame == 1;
+    for (auto &timer : ev_timer_ctrl.regist_timer)
+        timer.deadline_subframe = native_save ? timer.deadline_subframe % kGameTicksPerDiscFrame : 0;
 }
 
 // FF3 0x0019cac8
@@ -61,12 +80,20 @@ static void RegistTimerInit(REGIST_TIMER *timer)
     timer->req_event_id = -1;
     timer->event_id     = -1;
     timer->timer        = 0;
+    timer->deadline_subframe = 0;
 }
 
 // FF3 0x0019cae0
 
 void EvTimerMain(void)
 {
+    if (check_restored_deadline)
+    {
+        if (GetEvWrkWaitFlg() != 0)
+            return;
+        EvTimerExe();
+        check_restored_deadline = false;
+    }
     if (GetEvWrkWaitFlg() == 0)
     {
         EvTimerCount();
@@ -79,6 +106,9 @@ void EvTimerMain(void)
 
 static void EvTimerCount(void)
 {
+    if (++timer_subframe < kGameTicksPerDiscFrame)
+        return;
+    timer_subframe = 0;
     ev_timer_ctrl.event_timer++;
 
     if (ev_timer_ctrl.event_timer > EV_TIMER_LOOP - 1)
@@ -97,7 +127,8 @@ static void EvTimerExe(void)
     {
         REGIST_TIMER *timer = &ev_timer_ctrl.regist_timer[i];
 
-        if (timer->event_id != -1 && timer->timer == ev_timer_ctrl.event_timer)
+        if (timer->event_id != -1 && timer->timer == ev_timer_ctrl.event_timer &&
+            timer_subframe == timer->deadline_subframe)
         {
             Req_CompulsionSetEventState(timer->event_id, timer->req_event_id, timer->req_state);
             RegistTimerInit(timer);
@@ -119,6 +150,7 @@ void EvTimerRegist(int event_id, u_int timer, int req_event_id, u_char state)
 
     ev_timer_ctrl.regist_timer[empty_area].event_id     = event_id;
     ev_timer_ctrl.regist_timer[empty_area].timer        = CalTimerFill(timer);
+    ev_timer_ctrl.regist_timer[empty_area].deadline_subframe = timer_subframe;
     ev_timer_ctrl.regist_timer[empty_area].req_state    = state;
     ev_timer_ctrl.regist_timer[empty_area].req_event_id = req_event_id;
 }

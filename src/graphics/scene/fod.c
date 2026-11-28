@@ -168,6 +168,7 @@ static void FodMoveLightNextFrame(FOD_CTRL *fc, float frame)
 int FodNextFrame(FOD_CTRL *fc, int scene_no)
 {
     u_char *eff_addr = (u_char *)fc->eff_frame;
+    const u_int previous_frame = fc->now_frame;
     float   frame;
 
     fc->now_reso++;
@@ -177,7 +178,7 @@ int FodNextFrame(FOD_CTRL *fc, int scene_no)
     }
     fc->now_reso = 0;
 
-    fc->float_now_frame += GetPALMode() != 0 ? 1.2f : 1.0f;     // sdata 0x3708d4 / 0x3708d8
+    fc->float_now_frame += GetFrameTimeScale();
 
     frame = fc->float_now_frame;
     if (GetPALMode() != 0)
@@ -197,22 +198,26 @@ int FodNextFrame(FOD_CTRL *fc, int scene_no)
         }
     }
 
-    fc->now_frame = (u_int)(int)(frame + 0.5f);
-    if ((float)fc->frame_max < frame)
-    {
-        fc->float_now_frame = (float)fc->frame_max;
-    }
+    const bool subframes = kGameTicksPerDiscFrame > 1 && !GetPALMode();
+    const float rounding = subframes ? 0.0f : 0.5f;
+    fc->now_frame = (u_int)(int)(frame + rounding);
+    const float sample_frame = frame > (float)fc->frame_max ? (float)fc->frame_max : frame;
     if (fc->frame_max < fc->now_frame)
     {
+        fc->float_now_frame = sample_frame;
         fc->end_flg = 1;
         return 1;
     }
+    // Finish the last frame's entire duration before setting end_flg.
+    if (!subframes)
+        fc->float_now_frame = sample_frame;
 
-    FodMoveCameraNextFrame(fc, fc->float_now_frame);
-    FodMoveLightNextFrame(fc, fc->float_now_frame);
+    FodMoveCameraNextFrame(fc, sample_frame);
+    FodMoveLightNextFrame(fc, sample_frame);
 
-    // The effect stream steps one record a tick by its raw size.
-    if (fc->eff_file_hdr != nullptr && fc->eff_file_hdr->frame != 0)
+    // Each effect record belongs to one whole frame of the scene.
+    if (fc->eff_file_hdr != nullptr && fc->eff_file_hdr->frame != 0 &&
+        (kGameTicksPerDiscFrame == 1 || fc->now_frame != previous_frame))
     {
         fc->eff_frame = (FOD_EFF_FRAME *)(eff_addr + fc->eff_frame->size);
     }

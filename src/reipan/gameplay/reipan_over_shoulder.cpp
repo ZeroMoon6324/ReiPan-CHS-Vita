@@ -36,7 +36,12 @@ float Deg(float d)
     return d * kPi / 180.0f;
 }
 
-/* ---- tuning (FF3 world units, per 30 Hz tick) ---------------------------- */
+float TickResponse(float fraction)
+{
+    return kGameTicksPerDiscFrame == 1 ? fraction : 1.0f - sqrtf(1.0f - fraction);
+}
+
+/* ---- tuning (FF3 world units, per 30 Hz frame) --------------------------- */
 
 /* Pitch limits: further down lifts the camera into low ceilings, further up
  * drops it to the floor. */
@@ -45,8 +50,8 @@ constexpr float kPitchMaxDeg = 35.0f;
 constexpr float kDefaultPitchDeg = -8.0f;
 
 /* Right-stick speed at full tilt, degrees a tick. */
-constexpr float kStickYawDeg = 6.4f;
-constexpr float kStickPitchDeg = 4.4f;
+constexpr float kStickYawDeg = 6.4f / kGameTicksPerDiscFrame;
+constexpr float kStickPitchDeg = 4.4f / kGameTicksPerDiscFrame;
 constexpr int   kStickDeadzone = 24;
 
 /* The camera as a sphere against the drawn scenery: its radius, how far in
@@ -61,7 +66,7 @@ constexpr float kThinPiece = 2.2f;
  * in it holds its distance a moment before easing back out, so narrow
  * corridors do not pump. */
 constexpr float kBoomEaseOut = 0.12f;
-constexpr int   kBoomHoldTicks = 10;
+constexpr int   kBoomHoldTicks = 10 * kGameTicksPerDiscFrame;
 constexpr float kShoulderPullRate = 0.51f;
 constexpr float kShoulderEaseOut = 0.10f;
 
@@ -83,12 +88,12 @@ constexpr float kBodyHeight = 29.0f;
 
 /* Blend from the previous camera when it was near enough to be the same
  * shot (lowering the viewfinder, an event camera that ends where we are). */
-constexpr int   kBlendTicks = 6;
+constexpr int   kBlendTicks = 6 * kGameTicksPerDiscFrame;
 constexpr float kBlendMaxDist = 64.0f;
 
 /* Ticks of right-stick silence before the camera drifts back behind the
  * player, and the drift's and R3's rates. */
-constexpr int   kAutoFollowDelay = 23;
+constexpr int   kAutoFollowDelay = 23 * kGameTicksPerDiscFrame;
 constexpr float kAutoFollowRate = 0.06f;
 constexpr float kRecenterRate = 0.39f;
 
@@ -100,13 +105,13 @@ constexpr float kResumeMaxTurnDeg = 25.0f;
 /* Ticks the player must have been free to walk before this camera takes
  * over an event camera, so a lock that lifts for a tick between two of a
  * scene's shots does not flash it in. */
-constexpr int   kEventFreeTicks = 6;
+constexpr int   kEventFreeTicks = 6 * kGameTicksPerDiscFrame;
 
 /* Guided: turn towards what an event camera's shot frames, unless it is
  * already comfortably on screen or the shot only watches the player.  The
  * right stick, the mouse or R3 take over at once.  MikuPan's tuning, at 30 Hz
  * and in FF3's units. */
-constexpr int   kGuideTicks = 25;
+constexpr int   kGuideTicks = 25 * kGameTicksPerDiscFrame;
 constexpr float kGuideRate = 0.26f;
 constexpr float kGuideDoneDeg = 1.5f;
 constexpr float kGuideMinDist = 11.0f;
@@ -498,8 +503,8 @@ void UpdateRecenter(const PLYR_WRK *plyr)
         return;
     }
     const float delta = Wrap(plyr->rot[1] - g_yaw);
-    g_yaw = Wrap(g_yaw + delta * kRecenterRate);
-    g_pitch += (Deg(kDefaultPitchDeg) - g_pitch) * kRecenterRate;
+    g_yaw = Wrap(g_yaw + delta * TickResponse(kRecenterRate));
+    g_pitch += (Deg(kDefaultPitchDeg) - g_pitch) * TickResponse(kRecenterRate);
     ClampPitch();
     if (fabsf(delta) < Deg(0.5f))
     {
@@ -518,7 +523,7 @@ void AutoFollow(const PLYR_WRK *plyr)
      * camera would chase the turn. */
     const float moved = sqrtf(plyr->move_last[0] * plyr->move_last[0] +
                               plyr->move_last[2] * plyr->move_last[2]);
-    if (moved < 0.03f || (plyr->flags2 & 0x3f800) != 0)
+    if (moved < 0.03f / kGameTicksPerDiscFrame || (plyr->flags2 & 0x3f800) != 0)
     {
         return;
     }
@@ -528,7 +533,7 @@ void AutoFollow(const PLYR_WRK *plyr)
     {
         return;
     }
-    g_yaw = Wrap(g_yaw + delta * kAutoFollowRate);
+    g_yaw = Wrap(g_yaw + delta * TickResponse(kAutoFollowRate));
 }
 
 /* ---- the Scare camera ------------------------------------------------------ */
@@ -576,8 +581,8 @@ void UpdateGuide(int player_looked)
     }
     const float dyaw = Wrap(g_guide_yaw - g_yaw);
     const float dpitch = g_guide_pitch - g_pitch;
-    g_yaw = Wrap(g_yaw + dyaw * kGuideRate);
-    g_pitch += dpitch * kGuideRate;
+    g_yaw = Wrap(g_yaw + dyaw * TickResponse(kGuideRate));
+    g_pitch += dpitch * TickResponse(kGuideRate);
     ClampPitch();
     g_guide_ticks--;
     if (fabsf(dyaw) < Deg(kGuideDoneDeg) && fabsf(dpitch) < Deg(kGuideDoneDeg))
@@ -652,8 +657,8 @@ void BuildCamera(float out_p[3], float out_i[3])
         const float scale_target =
             collide ? FreeShoulder(g_pivot, shoulder) : 1.0f;
         g_shoulder_scale += (scale_target - g_shoulder_scale) *
-                            (scale_target < g_shoulder_scale ? kShoulderPullRate
-                                                             : kShoulderEaseOut);
+                            TickResponse(scale_target < g_shoulder_scale ? kShoulderPullRate
+                                                                         : kShoulderEaseOut);
         g_shoulder_scale = Clamp(g_shoulder_scale, 0.0f, 1.0f);
         const float scale =
             g_shoulder_scale < scale_target ? g_shoulder_scale : scale_target;
@@ -687,7 +692,7 @@ void BuildCamera(float out_p[3], float out_i[3])
     }
     else
     {
-        g_boom += (allowed - g_boom) * kBoomEaseOut;
+        g_boom += (allowed - g_boom) * TickResponse(kBoomEaseOut);
     }
 
     for (int i = 0; i < 3; i++)

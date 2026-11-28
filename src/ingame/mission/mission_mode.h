@@ -54,12 +54,12 @@ struct FINDER_MODE_WRK
     /* 0x04 */ int    mission_no;
     /* 0x08 */ int    score;        // MISSION_TYPE_SCORE, 0..999999
     /* 0x0c */ int    best_shot;    // MISSION_TYPE_BEST_SHOT
-    /* 0x10 */ int    time;         // frames played, 0..9:59:59 (MISSION_COUNTER_IS_MORE)
+    /* 0x10 */ int    time;         // game ticks played, 0..9:59:59 (MISSION_COUNTER_IS_MORE)
     /* 0x14 */ int    kills;        // MISSION_TYPE_KILLS, 0..999
     /* 0x18 */ int    shots;        // MISSION_TYPE_SHOTS, 0..999
     /* 0x1c */ int    max_level;    // MISSION_TYPE_LEVEL, 0..999
-    /* 0x20 */ int    time_348;     // frames with ingame_wrk.plyr_wrk->_348 == 2
-    /* 0x24 */ int    hud_fade;     // HUD fade, 0 (shown) .. 50 (PAL) / 60 (hidden); a shot sets it to the top
+    /* 0x20 */ int    time_348;     // game ticks with ingame_wrk.plyr_wrk->_348 == 2
+    /* 0x24 */ int    hud_fade;     // HUD fade in ticks, 0 (shown) to two seconds (hidden)
     /* 0x28 */ int    result;       // EV_MISSION_CLEAR: 1 (cleared); the mission menu adds its points then
     /* 0x2c */ int    stop;         // non-zero: the clocks stand; 1 at the start, 0 from end_Story_Mission_St
 };

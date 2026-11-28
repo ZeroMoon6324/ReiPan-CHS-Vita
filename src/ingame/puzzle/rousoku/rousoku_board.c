@@ -10,6 +10,7 @@
 
 #include "common/vu0math.h"                     // GetRandValF, GetRandValIByF
 #include "graphics/effect/effect_obj.h"         // CandleFlameScaleWGet / HGet
+#include "system/os/system.h"
 
 // ──────────────────────────────────────────────────────────────────────
 // Data
@@ -87,7 +88,7 @@ void ROUSOKU_FLAME::SetState(int state)
     }
     else if (state == ROUSOKU_FLAME_BURN)
     {
-        timer = GetRandValIByF(ROUSOKU_BURN_FRAMES);
+        timer = GetRandValIByF(ROUSOKU_BURN_FRAMES) * kGameTicksPerDiscFrame;
         this->state = ROUSOKU_FLAME_BURN;
     }
     else
@@ -101,6 +102,7 @@ void ROUSOKU_FLAME::SetState(int state)
 
 void ROUSOKU_FLAME::UpdateSize()
 {
+    const int frame = timer / kGameTicksPerDiscFrame;
     switch (state)
     {
     case ROUSOKU_FLAME_OFF:
@@ -108,20 +110,20 @@ void ROUSOKU_FLAME::UpdateSize()
         h = 0.0f;
         break;
     case ROUSOKU_FLAME_LIGHTING:
-        w = rousoku_flame_lighting[timer].w;
-        h = rousoku_flame_lighting[timer].h;
+        w = rousoku_flame_lighting[frame].w;
+        h = rousoku_flame_lighting[frame].h;
         break;
     case ROUSOKU_FLAME_BURN:
-        w = CandleFlameScaleWGet(0, timer);
-        h = CandleFlameScaleHGet(0, timer);
+        w = CandleFlameScaleWGet(0, frame);
+        h = CandleFlameScaleHGet(0, frame);
         break;
     case ROUSOKU_FLAME_GOING_OUT:
-        w = rousoku_flame_going_out[timer].w;
-        h = rousoku_flame_going_out[timer].h;
+        w = rousoku_flame_going_out[frame].w;
+        h = rousoku_flame_going_out[frame].h;
         break;
     case ROUSOKU_FLAME_FLARE:
-        w = rousoku_flame_flare[timer].w;
-        h = rousoku_flame_flare[timer].h + (GetRandValF(ROUSOKU_FLARE_RAND) + ROUSOKU_FLARE_ADD);
+        w = rousoku_flame_flare[frame].w;
+        h = rousoku_flame_flare[frame].h + (GetRandValF(ROUSOKU_FLARE_RAND) + ROUSOKU_FLARE_ADD);
         break;
     }
 }
@@ -136,31 +138,32 @@ void ROUSOKU_FLAME::Step()
         timer = 0;
         break;
     case ROUSOKU_FLAME_LIGHTING:
-        if (++timer >= ROUSOKU_LIGHTING_FRAMES)
+        if (++timer >= ROUSOKU_LIGHTING_FRAMES * kGameTicksPerDiscFrame)
         {
             state = ROUSOKU_FLAME_BURN;
-            timer = GetRandValIByF(ROUSOKU_BURN_FRAMES);
+            timer = GetRandValIByF(ROUSOKU_BURN_FRAMES) * kGameTicksPerDiscFrame;
         }
         break;
     case ROUSOKU_FLAME_BURN:
-        timer = (timer + 1) % ROUSOKU_BURN_FRAMES;
+        timer = (timer + 1) % (ROUSOKU_BURN_FRAMES * kGameTicksPerDiscFrame);
         break;
     case ROUSOKU_FLAME_GOING_OUT:
-        if (++timer >= ROUSOKU_GOING_OUT_FRAMES)
+        if (++timer >= ROUSOKU_GOING_OUT_FRAMES * kGameTicksPerDiscFrame)
         {
             state = ROUSOKU_FLAME_OFF;
             timer = 0;
         }
         break;
     case ROUSOKU_FLAME_FLARE:
-        if (++timer >= ROUSOKU_FLARE_FRAMES)
+        if (++timer >= ROUSOKU_FLARE_FRAMES * kGameTicksPerDiscFrame)
         {
             state = ROUSOKU_FLAME_BURN;
-            timer = GetRandValIByF(ROUSOKU_BURN_FRAMES);
+            timer = GetRandValIByF(ROUSOKU_BURN_FRAMES) * kGameTicksPerDiscFrame;
         }
         break;
     }
-    UpdateSize();
+    if (timer % kGameTicksPerDiscFrame == 0)
+        UpdateSize();
 }
 
 // ──────────────────────────────────────────────────────────────────────

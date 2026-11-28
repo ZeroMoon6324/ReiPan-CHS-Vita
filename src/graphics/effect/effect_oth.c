@@ -2462,7 +2462,7 @@ void BrightnessAdjustmentFilterDraw(float scale, int x, int y, int w, int h)
 void ScreenFlashReq(u_char alpha, int time, u_char r, u_char g, u_char b, int mode)
 {
     screen_flash.mode = mode;
-    if (GetPALMode() != 0)
+    if (GetPALMode() != 0 || kGameTicksPerDiscFrame > 1)
         time = (int)((float)time / GetFrameTimeScale());
     screen_flash.time  = time;
     screen_flash.alpha = alpha;

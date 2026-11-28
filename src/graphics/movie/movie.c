@@ -366,7 +366,7 @@ void EndMovie(void)
         return;
     }
 
-    SetVBlankWaitNum(2);
+    SetVBlankWaitNum(kGameVBlanksPerTick);
     playPssEnd();
     playPssSetNtsc2Pal(0, MOVIE_VRAM_ADRS);
     MyStrStop();
@@ -385,7 +385,9 @@ void EndMovie(void)
 
 int MovieCountGet(void)
 {
-    return GetPALMode() ? iMovieCnt >> 1 : iMovieCnt;
+    if (GetPALMode())
+        return iMovieCnt >> 1;
+    return iMovieCnt > 0 ? (iMovieCnt - 1) / kGameTicksPerDiscFrame + 1 : iMovieCnt;
 }
 
 // FF3 0x00218300.

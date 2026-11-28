@@ -385,7 +385,7 @@ int EvCheckDayFlag(int event_id, u_char *addr)
 
 int EvMissionCounterIsMore(int event_id, u_char *addr)
 {
-    int cnt = GetFinderModeWrk()->time;
+    int cnt = GetFinderModeWrk()->time / kGameTicksPerDiscFrame;
     int sec;
 
     (void)event_id;

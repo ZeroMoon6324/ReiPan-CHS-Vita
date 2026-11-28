@@ -13,6 +13,7 @@
 #include <stdlib.h>                     // abs
 #include <libpad.h>
 #include "reipan/gameplay/reipan_mouse_actions.h"   // PC: the mouse in play
+#include "system/os/system.h"
 
 // ──────────────────────────────────────────────────────────────────────
 // Callees in runs whose file is not settled yet (unassigned@ in tus.json).
@@ -381,10 +382,10 @@ static void PadReadFunc(PAD_WRK *pw)
         pw->trg = trg;
         if (btn == pw->old)
         {
-            if (++pw->rpt_time > 9)
+            if (++pw->rpt_time >= 10 * kGameTicksPerDiscFrame)
             {
                 pw->rpt      = btn;
-                pw->rpt_time = 5;
+                pw->rpt_time = 5 * kGameTicksPerDiscFrame;
             }
         }
         else

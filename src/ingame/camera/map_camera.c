@@ -1207,12 +1207,10 @@ static void PlyrDamageCameraFollow(void)
     gra3dApplyCamera(nullptr, 1, 1);
 }
 
-// The frames a slide takes: 29, scaled to PAL.
+// The number of game ticks in the slide.
 static float PlyrApproachMoveFrames(void)
 {
-    if (GetPALMode() != 0)
-        return APPROACH_MOVE_FRAME / GetFrameTimeScale();
-    return APPROACH_MOVE_FRAME;
+    return APPROACH_MOVE_FRAME / GetFrameTimeScale();
 }
 
 // ──────────────────────────────────────────────────────────────────────

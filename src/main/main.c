@@ -111,7 +111,7 @@ void GameSystemStart(void)
     TitleMovieFlagClear();
     TitleMenuFlagSet();
     MovieResetPlaying();
-    SetVBlankWaitNum(2);
+    SetVBlankWaitNum(kGameVBlanksPerTick);
     MovieReqInit();
     TitleMenuItemOpenInit();
     OptionApplySound();

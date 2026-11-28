@@ -14,10 +14,13 @@
  * ======================================================================== */
 #include "graphics/graph2d/fade.h"
 #include "graphics/graph2d/g2d_draw.h"  // DISP_SQAR / SQAR_DAT / CopySqrDToSqr / DispSqrD
+#include "system/os/system.h"
 
 #include <string.h>                     // memset
 
 FADE_MODE_CTRL fade_ctrl;               // data 0x327550
+static int fade_alpha_ticks;
+static int fade_ticks_left;
 
 // Reset to idle, overlay black and fully covering (alpha 0x80): FadeMain
 // draws a black screen until the first FadeInReq (FF2 does the same).
@@ -26,6 +29,8 @@ void FadeCtrlInit(void)
 {
     memset(&fade_ctrl, 0, sizeof(FADE_MODE_CTRL));
     fade_ctrl.alpha = 0x80;
+    fade_alpha_ticks = 0x80 * kGameTicksPerDiscFrame;
+    fade_ticks_left = 0;
 }
 
 // Per-frame fade: build the full-screen square at the current alpha (before
@@ -47,24 +52,16 @@ void FadeMain(void)
     fade_bg.alpha = fade_ctrl.alpha;
     CopySqrDToSqr(&dsq, &fade_bg);
 
-    switch (fade_ctrl.fade_state)
+    if (fade_ctrl.fade_state != 0)
     {
-    case 1:                             // fading in: alpha -> 0
-        fade_ctrl.alpha = fade_ctrl.alpha - fade_ctrl.change_alp;
-        if ((int)((u_int)fade_ctrl.alpha - (u_int)fade_ctrl.change_alp) < 1)
+        const bool fading_in = fade_ctrl.fade_state == 1;
+        fade_alpha_ticks += fading_in ? -fade_ctrl.change_alp : fade_ctrl.change_alp;
+        if (--fade_ticks_left == 0)
         {
             fade_ctrl.fade_state = 0;
-            fade_ctrl.alpha = 0;
+            fade_alpha_ticks = (fading_in ? 0 : 0x80) * kGameTicksPerDiscFrame;
         }
-        break;
-    case 3:                             // fading out: alpha -> 0x80
-        fade_ctrl.alpha = fade_ctrl.alpha + fade_ctrl.change_alp;
-        if (fade_ctrl.alpha & 0x80)
-        {
-            fade_ctrl.fade_state = 0;
-            fade_ctrl.alpha = 0x80;
-        }
-        break;
+        fade_ctrl.alpha = (u_char)(fade_alpha_ticks / kGameTicksPerDiscFrame);
     }
 
     if (fade_ctrl.alpha != 0)
@@ -98,13 +95,11 @@ void FadeInReq(u_char r, u_char g, u_char b, u_int fade_in_time)
         return;
     }
 
-    if (fade_in_time > 0x80)
-    {
-        fade_ctrl.change_alp = 1;
-        return;
-    }
-
-    fade_ctrl.change_alp = (u_char)(0x80 / (int)fade_in_time);
+    fade_ctrl.change_alp = fade_in_time > 0x80 ? 1 : (u_char)(0x80 / fade_in_time);
+    // The disc fade-in snaps to zero when one more alpha step would reach it.
+    const int frames = 0x7f / fade_ctrl.change_alp;
+    fade_ticks_left = (frames == 0 ? 1 : frames) * kGameTicksPerDiscFrame;
+    fade_alpha_ticks = 0x80 * kGameTicksPerDiscFrame;
 }
 
 // Fade out to the given colour over fade_out_time frames (0 = at once). The
@@ -129,11 +124,15 @@ void FadeOutReq(u_char r, u_char g, u_char b, u_int fade_out_time)
     if (fade_out_time > 0x80)
     {
         fade_ctrl.change_alp = 1;
-        return;
     }
-
-    fade_ctrl.change_alp = (u_char)(0x80 / (int)fade_out_time);
-    fade_ctrl.alpha = (u_char)(0x80 % (int)fade_out_time);
+    else
+    {
+        fade_ctrl.change_alp = (u_char)(0x80 / fade_out_time);
+        fade_ctrl.alpha = (u_char)(0x80 % fade_out_time);
+    }
+    const int frames = (0x80 - fade_ctrl.alpha + fade_ctrl.change_alp - 1) / fade_ctrl.change_alp;
+    fade_ticks_left = frames * kGameTicksPerDiscFrame;
+    fade_alpha_ticks = fade_ctrl.alpha * kGameTicksPerDiscFrame;
 }
 
 // The overlay alpha, or its complement (0x80 - alpha) when invert is set:

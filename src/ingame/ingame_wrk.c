@@ -30,6 +30,7 @@ TITLE_START_FLG title_start_flg;                        // data 0x3275b0
 
 static u_int point_bak;                                 // sdata 0x3732f0
 static int   play_time_stop;                            // sdata 0x370ab0
+static int   play_time_subframe;
 static int   ingame_outgame;                            // sdata 0x370ab4
 
 static int title_item_open[4];                          // bss 0x3eb368
@@ -109,6 +110,7 @@ int IngameWrkSaveGet(void **addr)
 void PlayTimeReset(void)
 {
     memset(&ingame_wrk.play_time, 0, sizeof(ingame_wrk.play_time));
+    play_time_subframe = 0;
 }
 
 // ──────────────────────────────────────────────────────────────────────
@@ -163,8 +165,11 @@ void IngameWrkPointBackup(int save)
 
 void PlayTimeCount(void)
 {
-    if (play_time_stop == 0)
+    if (play_time_stop == 0 && ++play_time_subframe >= kGameTicksPerDiscFrame)
+    {
+        play_time_subframe = 0;
         PlayTimeAdd(&ingame_wrk.play_time, 1);
+    }
 }
 
 // ──────────────────────────────────────────────────────────────────────

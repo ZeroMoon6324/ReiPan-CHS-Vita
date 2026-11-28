@@ -88,7 +88,7 @@ int FINDER_MODE_WRK::IsTimeUp()
 
     if (limit == -1)
         return 0;
-    sec = time / MissionModeFps();
+    sec = time / (MissionModeFps() * kGameTicksPerDiscFrame);
     return limit / MissionModeFps() <= sec;
 }
 
@@ -127,7 +127,7 @@ void FINDER_MODE_WRK::Main()
 
     if (stop != 0)
         return;
-    max = MissionModeFps() * (9 * 3600 + 59 * 60 + 59);    /* FF3 sums h, m, s */
+    max = MissionModeFps() * kGameTicksPerDiscFrame * (9 * 3600 + 59 * 60 + 59);
     time = MissionModeClamp(time + 1, 0, max);
     if (PlyrGet348() == 2)
         time_348 = MissionModeClamp(time_348 + 1, 0, max);
@@ -157,8 +157,8 @@ void FINDER_MODE_WRK::Draw()
         hud_fade++;
     else
         hud_fade--;
-    top  = GetPALMode() != 0 ? 0x32 : 0x3c;
-    half = GetPALMode() != 0 ? 0x19 : 0x1e;
+    top  = 2 * MissionModeFps() * kGameTicksPerDiscFrame;
+    half = top / 2;
     hud_fade = MissionModeClamp(hud_fade, 0, top);
     if (hud_fade >= half)
         return;
@@ -172,7 +172,7 @@ void FINDER_MODE_WRK::Draw()
     if (def->limit != -1) {
         pos[0] = limit_pos[0];
         pos[1] = limit_pos[1];
-        left = def->limit / MissionModeFps() - time / MissionModeFps();
+        left = def->limit / MissionModeFps() - time / (MissionModeFps() * kGameTicksPerDiscFrame);
         if (left < 0)
             left = 0;
         StartMenuMissionDrawValue(MISSION_TYPE_TIME, left * MissionModeFps(), pos, alpha);
@@ -192,7 +192,7 @@ void FINDER_MODE_WRK::AddScore(int add)
     if (best_shot < add)
         best_shot = add;
     shots = MissionModeClamp(shots + 1, 0, 999);
-    hud_fade = GetPALMode() != 0 ? 0x32 : 0x3c;
+    hud_fade = 2 * MissionModeFps() * kGameTicksPerDiscFrame;
 }
 
 // EneDamageApply: a ghost is defeated.
@@ -231,7 +231,8 @@ int FINDER_MODE_WRK::GetValue()
     case MISSION_TYPE_TIME_348:  v = time_348; break;
     default:                     return 0;
     }
-    return v - v % MissionModeFps();
+    const int frames = v / kGameTicksPerDiscFrame;
+    return frames - frames % MissionModeFps();
 }
 
 // ──────────────────────────────────────────────────────────────────────

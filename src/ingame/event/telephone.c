@@ -241,8 +241,8 @@ int TelStatusCheck(u_char mask)
 // FF3 0x0025bed8
 static void TelRingStart(int sec)
 {
-    tel_ring.len = sec * (GetPALMode() != 0 ? 25 : 30);
-    tel_ring.cnt = sec * (GetPALMode() != 0 ? 25 : 30);
+    tel_ring.len = sec * (GetPALMode() != 0 ? 25 : 30) * kGameTicksPerDiscFrame;
+    tel_ring.cnt = tel_ring.len;
     if (sec == 0)
     {
         tel_ring.cnt = 2;
@@ -309,7 +309,7 @@ static int TelRingCtrl(int ring)
     if (tel_ring.pause == 0)
         return 1;
 
-    tel_ring.pause_cnt = tel_ring.pause * (GetPALMode() != 0 ? 25 : 30);
+    tel_ring.pause_cnt = tel_ring.pause * (GetPALMode() != 0 ? 25 : 30) * kGameTicksPerDiscFrame;
     TelSetStatus(TEL_ST_PAUSE);
     return 0;
 }
