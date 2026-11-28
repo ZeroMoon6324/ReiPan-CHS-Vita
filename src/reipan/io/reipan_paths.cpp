@@ -615,6 +615,16 @@ bool HoldsGameFiles(const std::string &where)
 
 std::string DiscoverDataDir()
 {
+#ifdef REIPAN_SLPS_25544_CHS
+    const char *base = SDL_GetBasePath();
+    if (base != nullptr && base[0] != '\0')
+    {
+        const std::string binary = WithTrailingSlash(base) + "binary";
+        if (LooksLikeDataRoot(binary))
+            return binary;
+    }
+#endif
+
     std::vector<std::string> candidates;
 
     AppendSearchRoots(&candidates);

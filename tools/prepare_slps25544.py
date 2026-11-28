@@ -5,6 +5,7 @@ import argparse
 import hashlib
 import os
 import re
+import stat
 import struct
 import tempfile
 import zlib
@@ -346,25 +347,58 @@ def prepare(iso, output):
     print("Unavailable in this release:", ", ".join(unavailable))
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("iso", type=Path, help="Supported SLPS_255.44 ISO")
-    parser.add_argument("output", type=Path, help="New directory for the adapted data")
-    args = parser.parse_args()
-    if not __debug__:
-        parser.error("Run without Python's -O option to retain format checks")
-    output = args.output.absolute()
-    if output.exists():
-        parser.error(f"Output already exists: {output}")
+def prepare_output(iso, output):
     try:
+        existing = output.lstat()
+    except FileNotFoundError:
         output.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix=".reipan-data-", dir=output.parent) as work:
             staged = Path(work) / "data"
             staged.mkdir()
-            prepare(args.iso, staged)
-            if output.exists():
+            prepare(iso, staged)
+            if output.exists() or output.is_symlink():
                 raise FileExistsError(output)
             staged.rename(output)
+        return
+
+    is_reparse_point = getattr(existing, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+    if not stat.S_ISDIR(existing.st_mode) or is_reparse_point or any(output.iterdir()):
+        raise ValueError(f"Expected an empty, ordinary output directory: {output}")
+
+    # The installer can grant access to binary without granting access to its
+    # parent in Program Files. Stage inside binary when it already exists.
+    with tempfile.TemporaryDirectory(prefix=".reipan-data-", dir=output) as work:
+        staged = Path(work)
+        prepare(iso, staged)
+        if set(output.iterdir()) != {staged}:
+            raise FileExistsError(f"Output is no longer empty: {output}")
+
+        # Publish the file table last so the port cannot discover a partial import.
+        items = sorted(staged.iterdir(), key=lambda path: path.name == "ZERO3.FHD")
+        published = []
+        try:
+            for item in items:
+                destination = output / item.name
+                if destination.exists() or destination.is_symlink():
+                    raise FileExistsError(destination)
+                item.rename(destination)
+                published.append((destination, item))
+        except OSError:
+            for destination, item in reversed(published):
+                destination.rename(item)
+            raise
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("iso", type=Path, help="Supported SLPS_255.44 ISO")
+    parser.add_argument("output", type=Path, help="New or empty directory for the adapted data")
+    args = parser.parse_args()
+    if not __debug__:
+        parser.error("Run without Python's -O option to retain format checks")
+    output = args.output.absolute()
+    try:
+        prepare_output(args.iso, output)
     except (OSError, ValueError, AssertionError, struct.error) as error:
         parser.exit(1, f"Data preparation failed: {error or 'unexpected catalog layout'}\n")
     print(f"Prepared game data: {output}")
