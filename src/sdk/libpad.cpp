@@ -43,8 +43,8 @@ static const int s_stick_rdata_byte[REIPAN_STICK_COUNT] = { 6, 7, 4, 5 };
  *  the host devices and hold BUTTON for AUTOPAD_HOLD reads (or <reads>) from
  *  the <read>-th scePadRead on (the game reads once per frame).  Buttons are
  *  named in the logical order above: UP DOWN LEFT RIGHT TRIANGLE CROSS SQUARE
- *  CIRCLE L1 L2 R1 R2 START SELECT L3 R3; LSUP LSDOWN LSLEFT LSRIGHT push the
- *  left stick fully instead (walking).  Off unless the variable is set; with
+ *  CIRCLE L1 L2 R1 R2 START SELECT L3 R3. LSUP, LSDOWN, LSLEFT and LSRIGHT
+ *  push the left stick fully; the RS prefix selects the right stick. With
  *  it set, sticks rest unless scripted and nothing plugged into the host
  *  reaches the game.
  * ------------------------------------------------------------------------ */
@@ -56,8 +56,10 @@ static const char *const s_autopad_names[REIPAN_PAD_LOGICAL_COUNT] = {
     "L1", "L2", "R1", "R2", "START", "SELECT", "L3", "R3",
 };
 
-// Left-stick pushes, after the logical buttons: up, down, left, right.
-static const char *const s_autopad_stick_names[4] = { "LSUP", "LSDOWN", "LSLEFT", "LSRIGHT" };
+// Stick pushes after the logical buttons, in pairs by axis.
+static const char *const s_autopad_stick_names[REIPAN_STICK_COUNT * 2] = {
+    "LSLEFT", "LSRIGHT", "LSUP", "LSDOWN", "RSLEFT", "RSRIGHT", "RSUP", "RSDOWN",
+};
 
 struct AutoPadPress
 {
@@ -126,7 +128,7 @@ static int AutoPadActive(void)
             *star = '\0';
             hold = (unsigned)std::strtoul(star + 1, nullptr, 10);
         }
-        for (int i = 0; i < REIPAN_PAD_LOGICAL_COUNT + 4; i++)
+        for (int i = 0; i < REIPAN_PAD_LOGICAL_COUNT + REIPAN_STICK_COUNT * 2; i++)
         {
             const char *name = i < REIPAN_PAD_LOGICAL_COUNT ? s_autopad_names[i]
                                                             : s_autopad_stick_names[i - REIPAN_PAD_LOGICAL_COUNT];
@@ -283,13 +285,14 @@ int scePadRead(int port, int slot, unsigned char *rdata)
         rdata[3] = (u_char)(raw_buttons & 0x00ff);
         for (i = 0; i < REIPAN_STICK_COUNT; i++)
         {
-            rdata[s_stick_rdata_byte[i]] = 0x7f;
+            const int negative = REIPAN_PAD_LOGICAL_COUNT + i * 2;
+            u_char &axis = rdata[s_stick_rdata_byte[i]];
+            axis = 0x7f;
+            if (AutoPadHeld(negative))
+                axis = 0x00;
+            if (AutoPadHeld(negative + 1))
+                axis = 0xff;
         }
-        // Left stick: byte 6 is X (0 left, 0xff right), byte 7 is Y (0 up, 0xff down).
-        if (AutoPadHeld(REIPAN_PAD_LOGICAL_COUNT + 0)) rdata[7] = 0x00;
-        if (AutoPadHeld(REIPAN_PAD_LOGICAL_COUNT + 1)) rdata[7] = 0xff;
-        if (AutoPadHeld(REIPAN_PAD_LOGICAL_COUNT + 2)) rdata[6] = 0x00;
-        if (AutoPadHeld(REIPAN_PAD_LOGICAL_COUNT + 3)) rdata[6] = 0xff;
         PackPressureBytes(rdata, raw_buttons, true);
         return 1;
     }

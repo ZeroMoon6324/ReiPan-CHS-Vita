@@ -1002,18 +1002,23 @@ Page ControlsPage()
     std::vector<Row> &rows = page.rows;
 
     rows.push_back(Choice(
-        "Player controls",
-        Fixed("3rd person: push where to go, as the camera sees it. 1st "
-              "person: forward and back walk, left and right turn."),
-        {"3rd person", "1st person"},
+        "Movement direction",
+        Fixed("Choose the movement reference for fixed camera angles. "
+              "Over-the-shoulder movement follows the camera."),
+        {"Fixed camera direction", "Character direction"},
         [] { return GameOptions().b11 != 0 ? 1 : 0; },
         [](int value) { GameOptions().b11 = (u_char)value; }));
     rows.push_back(Choice(
         "Change film",
-        Fixed("What changes the film with the Camera Obscura raised: the "
-              "d-pad, or a stick. The other one aims."),
-        {"D-pad", "Analog stick"}, [] { return GameOptions().b12 != 0 ? 1 : 0; },
-        [](int value) { GameOptions().b12 = (u_char)value; }));
+        Fixed("D-pad layouts leave both sticks available for aiming and movement. "
+              "With the film stick layout, the D-pad aims."),
+        {"D-pad up/down", "D-pad left/right", "Aiming stick left/right"},
+        [] { return reipan_config.finder_dpad_film ? 0 : 1 + (GameOptions().b12 != 0); },
+        [](int value) {
+            reipan_config.finder_dpad_film = value == 0;
+            if (value != 0)
+                GameOptions().b12 = value == 2;
+        }));
     rows.push_back(Choice(
         "Point of view", Fixed("Which way up and down turn the Camera Obscura."),
         {"Normal", "Reverse"}, [] { return GameOptions().b09 != 0 ? 1 : 0; },

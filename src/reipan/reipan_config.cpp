@@ -190,6 +190,7 @@ ReiPan_Config reipan_config = {
     /* Up on a first run, so the settings are there to be found. */
     /* .overlay_menu_bar = */ 1,
 #endif
+    /* .finder_dpad_film = */ 1,
 };
 
 namespace
@@ -1162,7 +1163,8 @@ std::string InputSourceText(const ReiPan_InputSource &src)
 std::string BuildInputSection()
 {
     std::string out =
-        "[input]\n"
+        "[input]\nfinder_dpad_film = " +
+        std::to_string(reipan_config.finder_dpad_film != 0) + "\n"
 #ifdef REIPAN_SLPS_25544_CHS
         "keyboard_layout_version = 1\n"
 #endif
@@ -1495,6 +1497,7 @@ static void ConfigLoadOnce(void)
     ReadFloat("rumble", "trigger_strength", &rumble->trigger_strength);
     ReadInt("rumble", "camera", &rumble->camera);
 
+    ReadInt("input", "finder_dpad_film", &reipan_config.finder_dpad_film);
     LoadInputBindings();
     ReadTitle(&reipan_config.title, true);
 

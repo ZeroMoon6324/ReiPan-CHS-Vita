@@ -260,6 +260,7 @@ typedef struct ReiPan_Config
     ReiPan_ConfigGyro     gyro;
     ReiPan_ConfigRumble   rumble;
     int overlay_menu_bar;    /* the overlay's bar is up (F1), [overlay]     */
+    int finder_dpad_film;    /* up/down switch film in the viewfinder, [input] */
 } ReiPan_Config;
 
 extern ReiPan_Config reipan_config;

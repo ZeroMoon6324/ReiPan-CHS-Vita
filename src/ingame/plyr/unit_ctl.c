@@ -25,6 +25,7 @@
 #include "ingame/menu/menu_csr.h"
 #include "main/gphase.h"
 #include "outgame/option.h"                 // GetOptionWrk
+#include "reipan/reipan_config.h"            // viewfinder film layout
 #include "sdk/libvu0.h"                     // sceVu0SubVector
 #include "system/b2d/B2dCtl.h"              // B2D_HOOK_ARGS
 #include "system/b2d/BpCtl.h"
@@ -240,7 +241,7 @@ void GetStickRaw(u_char mode, u_char *x, u_char *y)
         return;
 
     case 5:
-        if (opt->b12 == 1)
+        if (reipan_config.finder_dpad_film == 0 && opt->b12 == 1)
         {
             // Left / right and up / down pressures (buttons 1 / 0, 2 / 3).
             int l = UnitPressureToAxis(PadGetPressure(1, 0));
@@ -301,6 +302,8 @@ int GetDirTrg(u_char dir)
     // PC: the mouse wheel changes film too (0 previous, 1 next).
     if ((dir == 0 || dir == 1) && ReiPan_MouseActionFilmTrg(dir))
         return 1;
+    if (dir < 2 && reipan_config.finder_dpad_film != 0)
+        return CheckPadTrgPlaySe(dir == 0 ? 0x1000 : 0x4000, -1, 0);
 
     switch (dir)
     {
