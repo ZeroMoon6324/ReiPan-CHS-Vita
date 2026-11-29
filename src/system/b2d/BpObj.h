@@ -87,6 +87,7 @@ struct BP_OBJ
     void DelScrollBar();                                            // FF3 0x00137090 (BpObjDelScrollBar)
     void DrawScrollBar(const BP_OBJ_SCROLL_POS *pos,
                        const BP_OBJ_SCROLL_ARROWS *arrows);         // FF3 0x001370d0 (BpObjDrawScrollBar)
+    bool MouseScrollBar(int cursor, const BP_OBJ_SCROLL_ARROWS *arrows);
     void AddCsr(int id, short dx, short dy, short yofs);            // FF3 0x001371b0 (BpObjAddCsr)
     void FreeCsr();                                                 // FF3 0x001372f8 (BpObjFreeCsr)
     void SetCsrPos(int id, short col, short row);                   // FF3 0x00137398 (BpObjSetCsrPos)

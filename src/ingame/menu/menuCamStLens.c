@@ -376,7 +376,8 @@ static int MenuCamStLensStepTop(STEP_SEQ *seq)
         return STEP_NEXT;
     }
 
-    MenuMouseCsrGrid(cw, sl->csr_spr[0], sl->handle);   // PC
+    if (!sl->bar->MouseCursor(sl->handle, cw))
+        MenuMouseCsrGrid(cw, sl->csr_spr[0], sl->handle);   // PC
     MenuCsrObjUpdate(cw, 0);
     MenuCsrObjIsMovedSe(cw, MENU_CAM_STLENS_SE_MOVE);
     int pos = MenuCsrObjGetViewPosY(cw);

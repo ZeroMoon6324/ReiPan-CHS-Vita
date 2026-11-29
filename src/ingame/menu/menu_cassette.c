@@ -226,7 +226,8 @@ int CassetteMenuCtrl(short csr)
         }
         else
         {
-            MenuMouseCsrObjId(csr, cassette_obj, CASSETTE_ITEM_CSR);    // PC
+            if (!cassette_obj->MouseScrollBar(csr, &cassette_scroll_arrows))
+                MenuMouseCsrObjId(csr, cassette_obj, CASSETTE_ITEM_CSR);    // PC
             MenuCsrUpdate(csr, 0);
             if (MenuCsrIsMovedSe(csr, SE_CSR_MOVE) == 0)
             {

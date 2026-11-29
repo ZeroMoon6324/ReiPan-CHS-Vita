@@ -23,6 +23,7 @@
 #include <string.h>                             // memcpy, memset, memcmp
 #include <algorithm>                            // std::fill, std::sort, std::min, std::max_element
 
+#include "common/vu0math.h"                     // Ps2Divf
 #include "graphics/graph3d/g3dCamera.h"         // g3dCalcView{Screen,Clip}Matrix*
 #include "graphics/graph3d/g3dCore.h"           // g3dInitialize, IG3DCompatible, CVu0Matrix
 #include "graphics/graph3d/g3dDma.h"            // g3dDmaCopyPacket
@@ -1503,7 +1504,12 @@ static void _SetVu1LightData_Spot(GRA3DVU1LIGHTDATA_SPOT *pVu1LightDataSpot, flo
 
             _CopyVector(pVu1LightDataSpot->lmPosition[iColInData], pL->vPosition);
             pVu1LightDataSpot->vIntens[iColInData]  = pL->afPad0[0];
-            pVu1LightDataSpot->vIntensB[iColInData] = 1.0f / (1.0f - pL->afPad0[0]);    // sdata 0x370b78
+            // PC: the PS2's divide. A cone of intensity 1 (0 degrees: Kei's
+            // light while he hides, whose 0xa1 counts as a look anime) is a
+            // divide by zero; the PS2 gets FLT_MAX and a dark cone
+            // (0 * FLT_MAX), the host infinity and NaN, so the room went black
+            // or white at some spots.
+            pVu1LightDataSpot->vIntensB[iColInData] = Ps2Divf(1.0f, 1.0f - pL->afPad0[0]);    // sdata 0x370b78
             _CopyVector(pVu1LightDataSpot->lmDirection[iColInData], pL->vDirection);
 
             if (wlmtx == nullptr)

@@ -771,6 +771,31 @@ static void DevelopCsrRelease(void)
 // FF3 0x001b3f38: 1 when the cursor moved (no SE of its own).
 static int DevelopCsrUpdate(void)
 {
+    const int handle = DevelopHandle();
+    ReiPan_MenuBox arrow;
+    ReiPan_MenuMouseBegin(REIPAN_MM_WHEEL_VERTICAL, nullptr);
+    if (DevelopCanScrollUp() && ReiPan_MenuMouseItemBox(handle, 0x400, &arrow))
+        ReiPan_MenuMouseButton(arrow.x, arrow.y, arrow.w, arrow.h, REIPAN_MENU_UP);
+    if (DevelopCanScrollDown() && ReiPan_MenuMouseItemBox(handle, 0x3fb, &arrow))
+        ReiPan_MenuMouseButton(arrow.x, arrow.y, arrow.w, arrow.h, REIPAN_MENU_DOWN);
+
+    if (develop_strip.pic != nullptr) {
+        int scroll = (int)(develop_strip.scroll + 0.5f);
+        for (int i = 0; i < develop_strip.num; i++) {
+            int row = i * develop_strip.dy - scroll;
+            int frame_y = row + develop_strip.frame_y;
+            if (frame_y < -0x1f || frame_y >= 0x1a0 - develop_strip.dy ||
+                DevelopListIsDone((short)i))
+                continue;
+            MENU_PIC *pic = develop_strip.pic[i];
+            const ReiPan_MenuBox box = {
+                (float)develop_strip.x, (float)(row + develop_strip.y),
+                (float)pic->w, (float)pic->h,
+            };
+            MenuMouseCsr(DEVELOP_CSR, i, &box);
+        }
+    }
+
     MenuCsrUpdate(DEVELOP_CSR, 0);
     return MenuCsrIsMovedSe(DEVELOP_CSR, -1);
 }

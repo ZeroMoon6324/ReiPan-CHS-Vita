@@ -299,12 +299,16 @@ enum SlpsPrompt : u_char
     SLPS_PROMPT_R1,
     SLPS_PROMPT_FLASH,
     SLPS_PROMPT_SHUTTER,
-    SLPS_PROMPT_MEMO
+    SLPS_PROMPT_MEMO,
+    SLPS_PROMPT_LENS_SHOT,
+    SLPS_PROMPT_LENS_PREV,
+    SLPS_PROMPT_LENS_NEXT,
+    SLPS_PROMPT_MENU
 };
 
 static bool IsSlpsPrompt(int bank, u_char fn)
 {
-    return use_chs_font_widths && fn >= SLPS_PROMPT_SKIP && fn <= SLPS_PROMPT_MEMO &&
+    return use_chs_font_widths && fn >= SLPS_PROMPT_SKIP && fn <= SLPS_PROMPT_MENU &&
            (bank == 0 || (bank == 8 && fn == SLPS_PROMPT_CANCEL));
 }
 
@@ -322,12 +326,18 @@ static ReiPan_InputPrompt GetSlpsPrompt(u_char fn)
     case SLPS_PROMPT_FLASH: mask = pad_key[PAD_KEY_18]; break;
     case SLPS_PROMPT_SHUTTER: mask = pad_key[PAD_KEY_06]; break;
     case SLPS_PROMPT_MEMO: mask = pad_key[PAD_KEY_MEMO]; break;
+    case SLPS_PROMPT_LENS_SHOT: mask = pad_key[PAD_KEY_LENS_SHOT]; break;
+    case SLPS_PROMPT_LENS_PREV: mask = pad_key[PAD_KEY_LENS_PREV]; break;
+    case SLPS_PROMPT_LENS_NEXT: mask = pad_key[PAD_KEY_LENS_NEXT]; break;
+    case SLPS_PROMPT_MENU: mask = pad_key[PAD_KEY_MENU]; break;
     default: mask = 0; break;
     }
 
     const int button = ReiPan_InputButtonForPadMask(mask);
     if (fn == SLPS_PROMPT_SHUTTER)
         return ReiPan_InputGetMouseActionPrompt(REIPAN_MOUSE_ACT_SHUTTER, button);
+    if (fn == SLPS_PROMPT_LENS_SHOT)
+        return ReiPan_InputGetMouseActionPrompt(REIPAN_MOUSE_ACT_LENS_SHOT, button);
     return ReiPan_InputGetButtonPrompt(button);
 }
 
@@ -1442,10 +1452,17 @@ u_char GetFontSize(u_char bank, u_char fn)
             return 0;
         if (fn == SLPS_PROMPT_CANCEL)
             return chs_font_widths[8][0x28];
-        if (fn == SLPS_PROMPT_L1 || fn == SLPS_PROMPT_MEMO)
+        if (fn == SLPS_PROMPT_L1 || fn == SLPS_PROMPT_MEMO || fn == SLPS_PROMPT_LENS_SHOT)
             return chs_font_widths[0][0x0c] + chs_font_widths[0][0x40];
         if (fn == SLPS_PROMPT_R1)
             return chs_font_widths[0][0x12] + chs_font_widths[0][0x40];
+        if (fn == SLPS_PROMPT_LENS_PREV)
+            return chs_font_widths[0][0x0c] + chs_font_widths[0][0x41];
+        if (fn == SLPS_PROMPT_LENS_NEXT)
+            return chs_font_widths[0][0x12] + chs_font_widths[0][0x41];
+        if (fn == SLPS_PROMPT_MENU)
+            return chs_font_widths[0][0x2d] + chs_font_widths[0][0x2e] * 2 +
+                   chs_font_widths[0][0x1b] + chs_font_widths[0][0x2c];
         return 24;
     }
 #endif
@@ -1479,6 +1496,17 @@ static void ApplySlpsButtonPrompts(int group, int id, u_char *message, unsigned 
         {0x1c, 0x5f,  76, 0x4c, SLPS_PROMPT_FLASH, 0},
         {0x1c, 0x62,  78, 0x49, SLPS_PROMPT_SHUTTER, 0},
         {0x1c, 0x62, 106, 0x49, SLPS_PROMPT_SHUTTER, 0},
+        {0x1c, 0x65,  95, 0x0c, SLPS_PROMPT_LENS_PREV, 0x41},
+        {0x1c, 0x65,  99, 0x12, SLPS_PROMPT_LENS_NEXT, 0x41},
+        {0x1c, 0x80, 121, 0x0c, SLPS_PROMPT_LENS_SHOT, 0x40},
+        {0x1c, 0x83, 121, 0x0c, SLPS_PROMPT_LENS_SHOT, 0x40},
+        {0x1c, 0x86, 114, 0x0c, SLPS_PROMPT_LENS_SHOT, 0x40},
+        {0x1c, 0x89, 105, 0x0c, SLPS_PROMPT_LENS_SHOT, 0x40},
+        {0x1c, 0x8c, 106, 0x0c, SLPS_PROMPT_LENS_SHOT, 0x40},
+        {0x1c, 0x8f, 118, 0x0c, SLPS_PROMPT_LENS_SHOT, 0x40},
+        {0x1c, 0x92, 121, 0x0c, SLPS_PROMPT_LENS_SHOT, 0x40},
+        {0x1c, 0x95, 109, 0x0c, SLPS_PROMPT_LENS_SHOT, 0x40},
+        {0x1c, 0x98, 119, 0x0c, SLPS_PROMPT_LENS_SHOT, 0x40},
         {0x53, 0x0f, 118, 0x49, SLPS_PROMPT_CONFIRM, 0},
         {0x59, 0x32,  72, 0x4c, SLPS_PROMPT_ALBUM_MENU, 0},
         {0x59, 0x35,  20, 0x49, SLPS_PROMPT_CONFIRM, 0},
@@ -1487,6 +1515,8 @@ static void ApplySlpsButtonPrompts(int group, int id, u_char *message, unsigned 
         {0x59, 0x35,  92, 0x28, SLPS_PROMPT_CANCEL, 0},
         {0x59, 0x35, 121, 0x0c, SLPS_PROMPT_L1, 0x40},
         {0x59, 0x35, 125, 0x12, SLPS_PROMPT_R1, 0x40},
+        {0x5a, 0x1e,  23, 0x0c, SLPS_PROMPT_LENS_PREV, 0x41},
+        {0x5a, 0x1e,  26, 0x12, SLPS_PROMPT_LENS_NEXT, 0x41},
         {0x63, 0x02, 139, 0x0c, SLPS_PROMPT_MEMO, 0x40},
     };
 
@@ -1504,6 +1534,16 @@ static void ApplySlpsButtonPrompts(int group, int id, u_char *message, unsigned 
             at[1] = SLPS_PROMPT_SKIP;
         }
         *at = change.prompt;
+    }
+
+    // The camera pickup text uses five letters for the story-menu button.
+    static const u_char start[] = {0x2d, 0x2e, 0x1b, 0x2c, 0x2e};
+    constexpr unsigned int start_offset = 164;
+    if (group == 0x53 && id == 0x0b && length >= start_offset + sizeof(start) &&
+        memcmp(message + start_offset, start, sizeof(start)) == 0)
+    {
+        message[start_offset] = SLPS_PROMPT_MENU;
+        memset(message + start_offset + 1, SLPS_PROMPT_SKIP, sizeof(start) - 1);
     }
 }
 #endif

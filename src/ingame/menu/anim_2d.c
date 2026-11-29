@@ -13,6 +13,7 @@
 #include "ingame/ingame_wrk.h"           // ingame_wrk
 #include "common/reipan_stub.h"
 #include "graphics/gs_reg.h"            // GetGsRegCached, SetGsRegCached
+#include "graphics/graph2d/g2d_debug.h"  // DispSqrRect
 #include "ingame/menu/menu_draw_tex.h"  // MENU_PIC
 #include "ingame/photo/finder_photo.h"     // GetFilmWrk, GetLensWrk, GetHudHpWrk
 #include "ingame/photo/fndr_parts.h"       // FilmGet*, LensGet*
@@ -20,6 +21,7 @@
 #include "ingame/plyr/plyr_gauge.h"     // PlyrGaugeGetRate
 #include "ingame/sound/snd_ctrl.h"      // SndSePlay
 #include "reipan/os/reipan_rand.h"      // PC: ReiPan_Rand
+#include "reipan/io/reipan_game_mouse.h"
 #include "graphics/graph2d/message.h"   // MsgReset, MsgPrintPage, MsgPage*, SetCurColorRGB
 #include "graphics/graph2d/tim2.h"      // Tim2PackSend
 #include "graphics/motion/anicode.h"    // PadStickDpad*, type callbacks, hook helpers
@@ -27,6 +29,7 @@
 #include "system/b2d/B2dCtl.h"
 #include "system/b2d/BpCtl.h"
 #include "system/b2d/B2dSpr.h"          // B2dSprGetPartData, B2dSprFreezePartByName
+#include "system/eeiop/cd_file_dat.h"    // FILE_TUTORIAL_*
 #include "system/os/system.h"           // GetSysWrk, SYS_WRK::GetLanguage
 #include "system/pad/pad.h"             // pad_wrk
 #include "system/pad/pad_ctrl.h"        // CheckPadTrgPlaySe, pad_key
@@ -794,6 +797,52 @@ void CTutorial::Update(int no)
 // ──────────────────────────────────────────────────────────────────────
 // FF3 0x00151c88
 // callcheck: MsgPicIsActive (IsActive)
+#ifdef REIPAN_SLPS_25544_CHS
+static void DrawTutorialText(u_char *text, int x, int y, u_char alpha)
+{
+    DISP_STR disp;
+    MsgDispStrInit(&disp, text, x, y, 0x2d, alpha, 0x20, 0, 0);
+    MsgSetColorRGB(&disp, 0xc0, 0xc0, 0xc0);
+    PrintMsgZ(&disp, 1);
+}
+
+static void DrawTutorialBindings(int file, int x, int y, u_char alpha)
+{
+    static u_char raise_camera[] = {0xf3, 0x03, 0xf0, 0xaf, 0xf1, 0x9e, 0x90, 0x85, 0xff};
+    static u_char shoot[] = {0xf2, 0x1a, 0xf2, 0x1b, 0xff};
+    static u_char press[] = {0xf3, 0xa7, 0xff};
+    static u_char can[] = {0x63, 0x6a, 0xff};
+
+    if (alpha == 0)
+        return;
+    switch (file)
+    {
+    case FILE_TUTORIAL_01_2_TM2:
+        // The two printed pad labels are baked into the top of this picture.
+        DispSqrRect(x + 26, y + 39, x + 225, y + 81, 0x21, 0x29, 0x2e, 0x33, alpha);
+        SetFontEnvZ();
+        MsgDrawInputPrompt(ReiPan_InputGetMouseActionPrompt(REIPAN_MOUSE_ACT_CAMERA,
+            ReiPan_InputButtonForPadMask(pad_key[PAD_KEY_FINDER])), x + 28, y + 40, 34, 20, alpha);
+        DrawTutorialText(raise_camera, x + 65, y + 39, alpha);
+        MsgDrawInputPrompt(ReiPan_InputGetMouseActionPrompt(REIPAN_MOUSE_ACT_SHUTTER,
+            ReiPan_InputButtonForPadMask(pad_key[PAD_KEY_06])), x + 28, y + 60, 34, 20, alpha);
+        DrawTutorialText(shoot, x + 65, y + 59, alpha);
+        break;
+    case FILE_TUTORIAL_04_1_TM2:
+        // Keep the next two lines of the crouching explanation in the image.
+        DispSqrRect(x + 285, y + 219, x + 475, y + 241, 0x21, 0x29, 0x2e, 0x33, alpha);
+        SetFontEnvZ();
+        DrawTutorialText(press, x + 289, y + 217, alpha);
+        MsgDrawButtonPrompt(ReiPan_InputButtonForPadMask(0x80), x + 314, y + 220, 38, 20, alpha);
+        DrawTutorialText(can, x + 356, y + 217, alpha);
+        break;
+    default:
+        return;
+    }
+    SetDefaultGsDrawState();
+}
+#endif
+
 void CTutorial::Draw(short x, short y, float f)
 {
     if (!IsActive())
@@ -804,7 +853,15 @@ void CTutorial::Draw(short x, short y, float f)
     pic->z = 0;
     pic->scale = f;
     pic->Draw();
+#ifdef REIPAN_SLPS_25544_CHS
+    const int fade = pic->GetFade();
+    DrawTutorialBindings(pic->load[pic->cur]->file, x, y, static_cast<u_char>(fade * f));
+#endif
     pic->DrawNext();
+#ifdef REIPAN_SLPS_25544_CHS
+    DrawTutorialBindings(pic->load[pic->cur ^ 1]->file, x, y,
+        static_cast<u_char>((pic->fade_max - fade) * f));
+#endif
 }
 
 // ──────────────────────────────────────────────────────────────────────

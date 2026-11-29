@@ -19,6 +19,8 @@
 
 #include "system/b2d/B2dCtl.h"          // B2D_ITEM
 
+struct MENU_CSR_WRK;
+
 // The list state and the knob geometry (EE 0x10 bytes, vtable 0x341378).
 // Every virtual is FF3's inline satellite; the derived classes override only
 // the destructor. layout: host -- the vptr (EE 4 bytes) is 8 here; EE
@@ -67,6 +69,7 @@ public:
     void Draw(short cursor_row, short first_row);       // FF3 0x00136720
     void SetOrigin(int file, int id);                   // FF3 0x001367d0: track origin relative to item id
     bool MouseTop(int handle, short &top);
+    bool MouseCursor(int handle, MENU_CSR_WRK *cursor);
 
     /* 0x10 */ B2D_ITEM *piece[3];          // knob top, middle (stretched), bottom
     /* 0x1c */ int       x;                 // track origin (the frame item's x / y)

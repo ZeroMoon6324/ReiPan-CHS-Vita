@@ -422,6 +422,8 @@ void CmnCaptionDrawPrompts(int no, int alpha, int handle)
     const bool file_menu = phase == 62 || phase == 86 || phase == 87;
     const bool list_menu = no == 1 && (phase == 59 || phase == 61 || file_menu);
     const bool image_view = no == 8 && (phase == 85 || phase == 112);
+    const bool horizontal_pages = (phase == 84 && (no == 5 || no == 7)) ||
+        (phase == 86 && no == 5) || (phase == 87 && no == 14);
     const CAPTION_LINE line = list_menu
         ? CAPTION_LINE{static_cast<int>(sizeof(list_items) / sizeof(*list_items)), list_items}
         : caption_line_tbl[no];
@@ -432,7 +434,8 @@ void CmnCaptionDrawPrompts(int no, int alpha, int handle)
     {
         const CAPTION_ITEM &item = line.item[i];
         const int index = item.spr;
-        if (item.y >= 448 || index == 9 || (image_view && (index == 4 || index == 7)))
+        if (item.y >= 448 || index == 9 || (image_view && index == 4) ||
+            ((image_view || horizontal_pages) && index == 7))
             continue;
 
         // The file menu's title graphic occupies the normal guide row.

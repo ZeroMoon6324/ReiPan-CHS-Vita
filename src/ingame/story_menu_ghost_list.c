@@ -35,6 +35,7 @@
 #include "ingame/sound/snd_ctrl.h"      // SndSePlay, SndBgm*
 #include "main/gphase.h"                // GetGPhaseCtrl
 #include "outgame/option.h"             // LayoutItemAddPos, PrintMsgPos, CmnFadeLayer*Item
+#include "reipan/io/reipan_input.h"    // ReiPan_InputButtonForPadMask
 #include "system/b2d/B2dCtl.h"          // B2D_HOOK_ARGS, B2D_ITEM_HOOK, B2dCtlFindItem, B2dCtlSetItemHook, B2dResetCurTex
 #include "system/b2d/B2dSpr.h"          // B2dSprGetPartData, B2dSprSetPos, B2dSprSetDisp, B2dSprFreezePart
 #include "system/b2d/BpCtl.h"           // BpCtl*, BpPlayLabel, B2dDrawSpriteDirect, B2dNum*
@@ -576,9 +577,9 @@ int SoulListMsgNo(int field, int no)
 // OK pressed on entry no: 1 when it is photographed and not read yet.
 // FF3 0x001d97b8
 
-static int GhostListCheckOk(int no)
+static int GhostListCheckOk(int no, bool mouse_confirm)
 {
-    if (CheckPadTrgPlaySe(pad_key[PAD_KEY_OK], -1, 0) == 0)
+    if (!mouse_confirm && CheckPadTrgPlaySe(pad_key[PAD_KEY_OK], -1, 0) == 0)
         return 0;
     if (SoulListIsHave(no) == 0) {
         SndSePlay(GHOST_SE_BUZZER, 100, 0x1000, 0, nullptr, 0);
@@ -658,6 +659,47 @@ int init_StoryMenu_GhostList(void)
 // back to the story menu's top, the page keys page the list.
 // callcheck: GetSysWrk, GetLanguage, BpCtlGetHandleByFileNo (GhostListHandle)
 
+static bool GhostListMouse(void)
+{
+    const int handle = GhostListHandle();
+    MENU_CSR_WRK *cursor = MenuCsrGetWork(GHOST_LIST_PHASE);
+    const short first = MenuCsrGetTopY(GHOST_LIST_PHASE);
+    const short current_row = MenuCsrGetPosY(GHOST_LIST_PHASE);
+    if (ghost_list_bar != nullptr && ghost_list_bar->MouseCursor(handle, cursor))
+        return false;
+
+    ReiPan_MenuMouseBegin(REIPAN_MM_WHEEL_VERTICAL, nullptr);
+    if (ghost_list_bar != nullptr && ghost_list_bar->IsScrollable())
+    {
+        constexpr int arrow_items[] = {0x40a, 0x415};
+        constexpr int page_keys[] = {PAD_KEY_PAGE_PREV, PAD_KEY_PAGE_NEXT};
+        const bool enabled[] = {ghost_list_bar->CanScrollUp() != 0, ghost_list_bar->CanScrollDown() != 0};
+        for (int i = 0; i < 2; i++)
+        {
+            ReiPan_MenuBox arrow;
+            if (enabled[i] && ReiPan_MenuMouseItemBox(handle, arrow_items[i], &arrow))
+                ReiPan_MenuMouseButton(arrow.x, arrow.y, arrow.w, arrow.h,
+                                       ReiPan_InputButtonForPadMask(pad_key[page_keys[i]]));
+        }
+    }
+
+    ReiPan_MenuBox bar;
+    if (!ReiPan_MenuMouseItemBox(handle, 0x40d, &bar))
+        return false;
+    const float y = bar.y - current_row * GHOST_LIST_ROW_DY;
+    for (int row = 0; row < GHOST_LIST_VIEW_ROWS && first + row < SoulListGetNum(); row++)
+    {
+        if (ReiPan_MenuMouseClick(bar.x, y + row * GHOST_LIST_ROW_DY, bar.w, GHOST_LIST_ROW_DY))
+        {
+            MenuCsrWorkSetPos(cursor, first + row);
+            CsrViewSetTopY(&cursor->item, &cursor->vy, first);
+            return true;
+        }
+    }
+    MenuMouseCsrFrom(cursor, &bar, 0.0f, GHOST_LIST_ROW_DY);
+    return false;
+}
+
 int one_StoryMenu_GhostList(void)
 {
     short pos;
@@ -666,16 +708,10 @@ int one_StoryMenu_GhostList(void)
         GetGPhaseCtrl()->SetNext(GHOST_LIST_BONUS_PHASE, 0);
         return 1;
     }
-    {
-        // PC: the mouse. The two bar sprites sit on the cursor's row, 32 apart.
-        ReiPan_MenuBox bar;
-
-        if (ReiPan_MenuMouseItemBox(GhostListHandle(), 0x40d, &bar))
-            MenuMouseCsrFrom(MenuCsrGetWork(GHOST_LIST_PHASE), &bar, 0.0f, 32.0f);
-    }
+    const bool mouse_confirm = GhostListMouse();
     MenuCsrUpdate(GHOST_LIST_PHASE, 0);
-    if (MenuCsrIsMovedSe(GHOST_LIST_PHASE, GHOST_SE_MOVE) == 0) {
-        if (GhostListCheckOk(MenuCsrGetPos(GHOST_LIST_PHASE)) != 0) {
+    if (mouse_confirm || MenuCsrIsMovedSe(GHOST_LIST_PHASE, GHOST_SE_MOVE) == 0) {
+        if (GhostListCheckOk(MenuCsrGetPos(GHOST_LIST_PHASE), mouse_confirm) != 0) {
             SoulListSetRead(MenuCsrGetPos(GHOST_LIST_PHASE));
             BpPlayLabel(GhostListHandle(), "G_list_IN");
             ghost_list_in = 1;
@@ -690,9 +726,6 @@ int one_StoryMenu_GhostList(void)
             MenuCsrPagePrevY(GHOST_LIST_PHASE);
         } else if (CheckPadRptPlaySe(pad_key[PAD_KEY_PAGE_NEXT], GHOST_SE_PAGE, 0) != 0) {
             MenuCsrPageNextY(GHOST_LIST_PHASE);
-        } else {
-            GhostListCsrSetPos();
-            return 0;
         }
     }
     pos = MenuCsrGetPos(GHOST_LIST_PHASE);

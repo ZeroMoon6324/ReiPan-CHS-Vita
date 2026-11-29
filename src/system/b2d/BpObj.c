@@ -10,9 +10,13 @@
 
 #include "common/heapctrl.h"            // heapCtrlMalloc, heapCtrlFree
 #include "ingame/menu/menu_bg.h"      // MenuScrollArrowDisp
+#include "ingame/menu/menu_csr.h"
+#include "reipan/io/reipan_input.h"
+#include "reipan/io/reipan_menu_mouse.h"
 #include "system/b2d/B2dSpr.h"          // B2dSprGetPartData
 #include "system/b2d/BpCtl.h"           // BpCtl*, BpPlayLabel, B2dCtlGetLongestPart, B2dPartIsPlaying
 #include "system/os/sys_heap.h"         // GetSystemHeapWrkP
+#include "system/pad/pad_ctrl.h"
 
 // ──────────────────────────────────────────────────────────────────────
 // The layout
@@ -129,6 +133,28 @@ void BP_OBJ::DrawScrollBar(const BP_OBJ_SCROLL_POS *pos, const BP_OBJ_SCROLL_ARR
     up     = bar->CanScrollUp();
     down   = bar->CanScrollDown();
     MenuScrollArrowDisp(handle, arrows->up, arrows->down, arrows->up_fx, arrows->down_fx, up, down);
+}
+
+bool BP_OBJ::MouseScrollBar(int cursor, const BP_OBJ_SCROLL_ARROWS *arrows)
+{
+    if (bar == nullptr)
+        return false;
+    const int handle = GetHandle();
+    if (bar->MouseCursor(handle, MenuCsrGetWork(cursor)))
+        return true;
+
+    const int ids[] = {arrows->up, arrows->down};
+    const int keys[] = {PAD_KEY_PAGE_PREV, PAD_KEY_PAGE_NEXT};
+    const bool enabled[] = {bar->CanScrollUp() != 0, bar->CanScrollDown() != 0};
+    ReiPan_MenuMouseBegin(REIPAN_MM_WHEEL_VERTICAL, nullptr);
+    for (int i = 0; i < 2; i++)
+    {
+        ReiPan_MenuBox box;
+        if (enabled[i] && ReiPan_MenuMouseItemBox(handle, ids[i], &box))
+            ReiPan_MenuMouseButton(box.x, box.y, box.w, box.h,
+                                   ReiPan_InputButtonForPadMask(pad_key[keys[i]]));
+    }
+    return false;
 }
 
 // ──────────────────────────────────────────────────────────────────────

@@ -449,8 +449,8 @@ struct DrawCommand
     Uint32 index_count = 0;
     float mvp[16];
     float model[16];
-    /* GS alpha test, as the shader wants it: x = enable, y = reference in the
-     * shader's 0..1 alpha space, z = ATST comparison, w unused. */
+    /* GS alpha test: x = enable, y = normalized reference, z = ATST comparison,
+     * w = test the GS's raw texel alpha before saturating it for blending. */
     float alpha_test[4];
     /* The rest of the GS draw environment, snapshotted when the draw was
      * queued.  Blend and depth-write are baked into the pipeline, so they pick
@@ -1652,7 +1652,7 @@ bool g_sky_layer_armed;
 bool g_dbg_no_2d_depth;
 GsScissor g_gs_scissor = {0, 0, kLogicalWidth - 1, kLogicalHeight - 1};
 
-TextureEntry *GetTexture(const sceGsTex0 *tex0);
+TextureEntry *GetTexture(const sceGsTex0 *tex0, bool raw_alpha = false);
 /* Defined beside the pause capture, used from UpdateViewExtend() above it. */
 bool EnsureSceneCaptureTexture(Uint32 width, Uint32 height);
 /* Beside RecordGsCapture(), likewise used from UpdateViewExtend(). */
@@ -10543,8 +10543,9 @@ bool EnsureRenderer()
     return true;
 }
 
-TextureEntry *GetTexture(const sceGsTex0 *tex0)
+TextureEntry *GetTexture(const sceGsTex0 *tex0, bool raw_alpha)
 {
+    constexpr uint64_t kRawAlphaSalt = 0x7261772d616c7068ull;
     uint64_t tex0_value;
     uint64_t hash;
 
@@ -10572,15 +10573,17 @@ TextureEntry *GetTexture(const sceGsTex0 *tex0)
     }
 
     tex0_value = ReadTex0Value(tex0);
-    g_texture_l1_lookups++;
-
-    auto tex0_cached = g_tex0_cache.find(tex0_value);
-    if (tex0_cached != g_tex0_cache.end() &&
-        tex0_cached->second.texture != nullptr &&
-        tex0_cached->second.texture->texture != nullptr)
+    if (!raw_alpha)
     {
-        g_texture_l1_hits++;
-        return tex0_cached->second.texture;
+        g_texture_l1_lookups++;
+        auto tex0_cached = g_tex0_cache.find(tex0_value);
+        if (tex0_cached != g_tex0_cache.end() &&
+            tex0_cached->second.texture != nullptr &&
+            tex0_cached->second.texture->texture != nullptr)
+        {
+            g_texture_l1_hits++;
+            return tex0_cached->second.texture;
+        }
     }
 
     /* Hashing GS memory, decoding a miss and creating its host texture happen
@@ -10594,18 +10597,29 @@ TextureEntry *GetTexture(const sceGsTex0 *tex0)
     {
         return nullptr;
     }
+    // Darkroom alpha tests need the original 0x00..0xff values. Keep that
+    // texture separate from the normally saturated decode and TEX0 cache.
+    if (raw_alpha)
+    {
+        hash ^= kRawAlphaSalt;
+        if (hash == 0)
+            hash = kRawAlphaSalt;
+    }
 
     auto cached = g_texture_cache.find(hash);
     if (cached != g_texture_cache.end())
     {
         g_texture_l2_hits++;
-        RegisterTex0CacheEntry(tex0_value, tex0, &cached->second);
+        if (!raw_alpha)
+            RegisterTex0CacheEntry(tex0_value, tex0, &cached->second);
         return &cached->second;
     }
 
     /* The content hash above already covers the source texels and CLUT.  Asking
      * the decoder for it again doubled the hashing cost of every cold miss. */
-    if (ReiPan_GsDownloadTexture((sceGsTex0 *)tex0, nullptr) == nullptr)
+    auto *texels = raw_alpha ? ReiPan_GsDownloadTextureRawAlpha((sceGsTex0 *)tex0)
+                             : ReiPan_GsDownloadTexture((sceGsTex0 *)tex0, nullptr);
+    if (texels == nullptr)
     {
         return nullptr;
     }
@@ -10620,7 +10634,8 @@ TextureEntry *GetTexture(const sceGsTex0 *tex0)
     }
 
     g_texture_creates++;
-    RegisterTex0CacheEntry(tex0_value, tex0, entry);
+    if (!raw_alpha)
+        RegisterTex0CacheEntry(tex0_value, tex0, entry);
     return entry;
 }
 
@@ -11068,7 +11083,8 @@ void QueueQuad(SDL_GPUTexture *texture, int texture_width, int texture_height,
                bool depth_test = false,
                GsDepthCompare depth_compare = GS_DEPTH_GEQUAL,
                bool clip_z_reversed = false,
-               ReiPan_QuadFrame quad_frame = REIPAN_QUAD_SCENE)
+               ReiPan_QuadFrame quad_frame = REIPAN_QUAD_SCENE,
+               bool raw_alpha = false)
 {
     static const int indices[6] = {0, 1, 2, 2, 1, 3};
 
@@ -11099,6 +11115,7 @@ void QueueQuad(SDL_GPUTexture *texture, int texture_width, int texture_height,
     command.quad_frame = quad_frame;
     command.clip_z_reversed = clip_z_reversed;
     ApplyGsDrawEnv(command);
+    command.alpha_test[3] = raw_alpha ? 1.0f : 0.0f;
     SetCameraFollow(command, CAMERA_FOLLOW_NONE);
 
     for (int index : indices)
@@ -15366,6 +15383,7 @@ static void DrawTexturedQuadImpl(const sceGsTex0 *tex0,
     float uv_scale_w;
     float uv_scale_h;
     SDL_GPUTexture *texture;
+    bool raw_alpha = false;
 
     if (grain_draw)
     {
@@ -15377,7 +15395,9 @@ static void DrawTexturedQuadImpl(const sceGsTex0 *tex0,
     }
     else
     {
-        TextureEntry *entry = GetTexture(tex0);
+        raw_alpha = g_2d_alpha_test_scope > 0 && g_gs_alpha_test_raw[0] != 0.0f &&
+                    tex0 != nullptr && tex0->TCC != 0 && font_bank < 0 && !video_draw;
+        TextureEntry *entry = GetTexture(tex0, raw_alpha);
         if (entry == nullptr || entry->texture == nullptr)
         {
             return;
@@ -15431,7 +15451,7 @@ static void DrawTexturedQuadImpl(const sceGsTex0 *tex0,
 
     QueueQuad(texture, tex_width, tex_height, vertices,
               true, repeat_uv, min_linear, mag_linear, DRAW_SOURCE_GENERIC,
-              depth_test, depth_compare, clip_z_reversed, frame);
+              depth_test, depth_compare, clip_z_reversed, frame, raw_alpha);
 }
 
 void ReiPan_RendererDrawTexturedQuad(const sceGsTex0 *tex0,

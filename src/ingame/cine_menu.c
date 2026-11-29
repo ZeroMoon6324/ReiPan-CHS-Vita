@@ -131,7 +131,8 @@ int CineMenuCtrl(short csr)
         }
         else
         {
-            MenuMouseCsrObjId(csr, cine_obj, CINE_ITEM_CSR);    // PC
+            if (!cine_obj->MouseScrollBar(csr, &cine_scroll_arrows))
+                MenuMouseCsrObjId(csr, cine_obj, CINE_ITEM_CSR);    // PC
             MenuCsrUpdate(csr, 0);
             if (MenuCsrIsMovedSe(csr, SE_CSR_MOVE) == 0)
             {

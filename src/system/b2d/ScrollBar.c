@@ -11,6 +11,7 @@
 
 #include <algorithm>
 
+#include "ingame/menu/menu_csr.h"
 #include "reipan/io/reipan_menu_mouse.h"
 #include "system/b2d/B2dSpr.h"          // B2dSprFreezePart(ByName), B2dSprSet*
 #include "system/b2d/BpCtl.h"           // BpCtlGetHandleByFileNo
@@ -257,6 +258,20 @@ bool B2d_ScrollBar3::MouseTop(int handle, short &top)
 
     const float offset = (mouse.y - mouse_grab - track_y) * rows / length;
     top = (short)std::clamp((int)(offset + 0.5f), 0, rows - page);
+    return true;
+}
+
+bool B2d_ScrollBar3::MouseCursor(int handle, MENU_CSR_WRK *cursor)
+{
+    short top;
+    if (!MouseTop(handle, top))
+        return false;
+    if (top != CsrViewGetTop(&cursor->vy))
+    {
+        const short row = CsrViewGetPos(&cursor->vy);
+        CsrSetXY(&cursor->item, &cursor->vx, &cursor->vy, 0, (short)(top + row));
+        CsrViewSetTopY(&cursor->item, &cursor->vy, top);
+    }
     return true;
 }
 

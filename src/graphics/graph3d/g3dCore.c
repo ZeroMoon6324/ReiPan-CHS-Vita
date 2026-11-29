@@ -30,6 +30,7 @@
 #include <string.h>
 
 #include "graphics/graph3d/g3dCore.h"
+#include "common/vu0math.h"             // Ps2Divf
 #include "graphics/graph3d/g3dTexture.h"
 #include "graphics/gs_reg.h"
 #include <libgraph.h>                   // SCE_GS_TEX0_1, SCE_GS_TEX1_1, SCE_GS_XYOFFSET_1
@@ -394,7 +395,8 @@ static void _ApplyLightSpot(void)
             fCosOutside = Vu0Cosf(pL->fAngleOutside);
             fCosInside  = Vu0Cosf(pL->fAngleInside);
             rVu1.Light.spot.vCosOutside[i]        = fCosOutside;
-            rVu1.Light.spot.vCosIn_Out_Inverse[i] = 1.0f / (fCosInside - fCosOutside);
+            // PC: the PS2's divide; a 0-degree cone makes this 1 / 0.
+            rVu1.Light.spot.vCosIn_Out_Inverse[i] = Ps2Divf(1.0f, fCosInside - fCosOutside);
         }
     }
 }
