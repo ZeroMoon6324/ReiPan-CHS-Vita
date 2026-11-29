@@ -10,6 +10,7 @@
 #include "main/gphase.h"                // GetGPhaseCtrl
 #include "system/os/system.h"           // GetSysWrk, SYS_WRK::GetLanguage
 #include "system/pad/pad_ctrl.h"        // pad_key
+#include "reipan/io/reipan_input.h"
 #include "reipan/rendering/reipan_renderer.h"  // ReiPan_RendererGetViewBounds
 
 #include <string.h>
@@ -365,8 +366,13 @@ static const MM_HINT_ICON mm_hint_icons[] =
     { 0x3eb, REIPAN_MENU_SQUARE,   -1 },                // R_bottun_sikaku
     { 0x3ec, REIPAN_MENU_L1,       REIPAN_MENU_R1 },    // R_bottun_L1R1
     { 0x3ed, REIPAN_MENU_L2,       REIPAN_MENU_R2 },    // R_bottun_L2R2
+#ifdef REIPAN_SLPS_25544_CHS
+    { 0x3ee, REIPAN_MENU_LEFT,     REIPAN_MENU_RIGHT },
+    { 0x3ef, REIPAN_MENU_UP,       REIPAN_MENU_DOWN },
+#else
     { 0x3ee, REIPAN_MENU_LEFT,     -1 },                // R_bottun_jyuuji_L
     { 0x3ef, REIPAN_MENU_RIGHT,    -1 },                // R_bottun_jyuuji_R
+#endif
     { 0x3f0, REIPAN_MENU_SELECT,   -1 },                // R_bottun_serect01
     { 0x3f1, REIPAN_MENU_SELECT,   -1 },                // R_bottun_serect02
     { 0x3f2, REIPAN_MENU_L1,       -1 },                // R_bottun_L1
@@ -477,7 +483,12 @@ static void MenuMouseHints(void)
                 }
             }
         }
-        ReiPan_MenuMouseButton(hit.x, hit.y, hit.w, hit.h, icon[i]->left);
+        int button = icon[i]->left;
+#ifdef REIPAN_SLPS_25544_CHS
+        if (icon[i]->id == 0x3e8 || icon[i]->id == 0x3e9)
+            button = ReiPan_InputButtonForPadMask(pad_key[icon[i]->id == 0x3e8 ? PAD_KEY_OK : PAD_KEY_CANCEL]);
+#endif
+        ReiPan_MenuMouseButton(hit.x, hit.y, hit.w, hit.h, button);
     }
 }
 

@@ -61,19 +61,38 @@ typedef enum ReiPan_InputPromptSymbol
     REIPAN_PROMPT_CIRCLE,
     REIPAN_PROMPT_CROSS,
     REIPAN_PROMPT_TRIANGLE,
-    REIPAN_PROMPT_SQUARE
+    REIPAN_PROMPT_SQUARE,
+    REIPAN_PROMPT_UP,
+    REIPAN_PROMPT_DOWN,
+    REIPAN_PROMPT_LEFT,
+    REIPAN_PROMPT_RIGHT
 } ReiPan_InputPromptSymbol;
+
+typedef enum ReiPan_InputPromptShape
+{
+    REIPAN_PROMPT_KEYCAP,
+    REIPAN_PROMPT_FACE,
+    REIPAN_PROMPT_SHOULDER,
+    REIPAN_PROMPT_DIRECTION,
+    REIPAN_PROMPT_MOUSE,
+    REIPAN_PROMPT_TRIGGER,
+    REIPAN_PROMPT_STICK
+} ReiPan_InputPromptShape;
 
 typedef struct ReiPan_InputPrompt
 {
     ReiPan_InputPromptSymbol symbol;
     const char *text;
+    ReiPan_InputPromptShape shape;
 } ReiPan_InputPrompt;
 
 // The first usable binding for the current input device, or its alternative
-// on the other device. PlayStation face buttons have dedicated font glyphs.
+// on the other device. PlayStation face symbols are independent of the font.
 ReiPan_InputPrompt ReiPan_InputGetButtonPrompt(int button);
+ReiPan_InputPrompt ReiPan_InputGetDirectionPrompt(int button, int stick_dpad);
 ReiPan_InputPrompt ReiPan_InputGetGamepadButtonPrompt(int button);
+ReiPan_InputPrompt ReiPan_InputGetMouseActionPrompt(int action, int button);
+int ReiPan_InputButtonForPadMask(unsigned int mask);
 int ReiPan_InputUsesGamepadPrompts(void);
 int ReiPan_InputGamepadUsesPlayStationPrompts(void);
 

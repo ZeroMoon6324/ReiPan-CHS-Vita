@@ -30,4 +30,8 @@ void CmnCaptionRelease(void);                   // FF3 0x0013e848
 // Draw caption line no (-1: none) with the given alpha (0x80 opaque).
 void CmnCaptionDisp(int no, u_char alpha);      // FF3 0x0013e6a8
 
+#ifdef REIPAN_SLPS_25544_CHS
+void CmnCaptionDrawPrompts(int no, int alpha, int handle);
+#endif
+
 #endif /* _COMMON_CMN_CAPTION_H */

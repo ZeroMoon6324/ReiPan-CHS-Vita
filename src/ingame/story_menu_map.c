@@ -196,7 +196,7 @@ static int StoryMapSetZoom(int zoom)
 // FF3 0x001fec90 (StoryMapStepMain): the held d-pad scrolls while the map's
 // screen rect (CMapRec.rect) still reaches past the centre that way.
 
-// PC: the mouse. Dragging moves the map, the wheel is the same zoom as OK.
+// PC: dragging moves the map and the wheel selects the zoom level.
 static void StoryMapMouse(const int *rect)
 {
     static int   dragging;
@@ -230,8 +230,8 @@ static void StoryMapMouse(const int *rect)
         last_x = mouse.x;
         last_y = mouse.y;
     }
-    if (mouse.wheel != 0)
-        ReiPan_MenuMousePress(REIPAN_MENU_CROSS);
+    if (mouse.wheel != 0 && (mouse.wheel > 0) != (story_map.zoom != 0))
+        StoryMapSetZoom(mouse.wheel > 0 ? 1 : 0);
 }
 
 static void StoryMapScrollInput(float step)

@@ -6,15 +6,22 @@
  * ======================================================================== */
 #include "common/cmn_caption.h"
 
+#include <algorithm>
 #include <stddef.h>                     // offsetof
 
 #include "common/heapctrl.h"            // heapCtrlMalloc, heapCtrlFree
 #include "graphics/graph2d/g2d_draw.h"  // SPRT_DAT, DISP_SPRT, CopySprDToSpr, DispSprD
+#include "graphics/graph2d/message.h"
 #include "graphics/graph2d/tim2.h"      // PK4SendVram
+#include "graphics/motion/anicode.h"    // SetDefaultGsDrawState
+#include "main/gphase.h"
+#include "reipan/io/reipan_input.h"
+#include "reipan/io/reipan_menu_mouse.h"
 #include "system/eeiop/cd_file_dat.h"   // CAPTION_PK4
 #include "system/eeiop/cddat.h"         // GetFileSize
 #include "system/os/eecdvd.h"           // LoadReq
 #include "system/os/sys_heap.h"         // GetSystemHeapWrkP
+#include "system/pad/pad.h"
 
 // One picture of a caption line: a caption_spr index at a screen position.
 struct CAPTION_ITEM                 /* 8 */
@@ -347,6 +354,147 @@ static const CAPTION_LINE caption_line_tbl[CAPTION_LINE_NUM] =    // rdata 0x34f
     {  3, caption_line23 },
     {  4, caption_line24 },
 };
+
+#ifdef REIPAN_SLPS_25544_CHS
+// SLPS_255.44 ships no common caption PHF. The native caption line table
+// retains the action and position of each item, while the host supplies its
+// current binding and the localized word in the disc font.
+void CmnCaptionDrawPrompts(int no, int alpha, int handle)
+{
+    if (no < 0 || no >= CAPTION_LINE_NUM || alpha <= 0)
+        return;
+
+    static u_char words[][11] = {
+        {0xf2, 0x5b, 0xf0, 0x2a, 0xff},  // 确认
+        {0xf4, 0xc9, 0xf1, 0x5d, 0xff},  // 返回
+        {0x7c, 0x5d, 0xf1, 0x8b, 0xff},  // 下一页
+        {0xf2, 0x75, 0xf1, 0xcf, 0xff},  // 切换
+        {0xf6, 0x5b, 0x87, 0xff},        // 缩放
+        {0xf2, 0x75, 0xf1, 0xcf, 0xf3, 0x39, 0xf2, 0xa8, 0xff},  // 切换楼层
+        {0xf3, 0x57, 0xf1, 0x62, 0xff},  // 保护
+        {0xf3, 0xbd, 0xf3, 0x09, 0xff},  // 移除
+        {0xf3, 0x55, 0xf3, 0x56, 0xff},  // 菜单
+        {0xf3, 0x85, 0xf2, 0x61, 0xff},  // 继续
+        {0xf6, 0xa6, 0xf1, 0x8b, 0xff},  // 翻页
+        {0x5a, 0xf1, 0x23, 0xff},        // 查看
+        {0xf1, 0x38, 0x8d, 0xff},        // 笔记
+        {0xf0, 0x0a, 0xf0, 0x06, 0xff},  // 复制
+        {0xf2, 0x75, 0xf1, 0xcf, 0xf1, 0x97, 0xf1, 0x98, 0xf1, 0x99, 0xff},  // 切换取景器
+        {0xf4, 0x69, 0xf0, 0x64, 0xff},  // 停止
+        {0xf3, 0x0a, 0xf3, 0x0b, 0xff},  // 窥视
+        {0xf2, 0x75, 0xf1, 0xcf, 0xf1, 0x22, 0x96, 0xff},  // 切换模式
+        {0xf2, 0x06, 0xf1, 0xa3, 0xff},  // 爬行
+        {0xf1, 0xb3, 0xf1, 0xa4, 0xff},  // 推动
+        {0xf2, 0x75, 0xf1, 0xcf, 0xf1, 0x26, 0x80, 0xff},  // 切换画面
+    };
+    static u_char sort_photos[] = {0xf3, 0x1a, 0xf3, 0x5b, 0xff};  // 排序
+    static const int buttons[][2] = {
+        {-1, -1}, {-1, -1},
+        {REIPAN_MENU_CIRCLE, -1},
+        {REIPAN_MENU_SQUARE, -1},
+        {REIPAN_MENU_L1, REIPAN_MENU_R1},
+        {REIPAN_MENU_L2, REIPAN_MENU_R2},
+        {REIPAN_MENU_LEFT, REIPAN_MENU_RIGHT},
+        {REIPAN_MENU_UP, REIPAN_MENU_DOWN},
+        {REIPAN_MENU_SELECT, -1},
+        {-1, -1},
+        {REIPAN_MENU_L1, -1},
+    };
+    struct PromptItem
+    {
+        int index;
+        int x;
+        int y;
+        int width;
+        u_char *word;
+    };
+    const CAPTION_LINE &line = caption_line_tbl[no];
+    const GPHASE_NODE *leaf = GetGPhaseCtrl()->leaf;
+    const bool file_menu = no == 1 && leaf != nullptr &&
+        (leaf->id == 62 || leaf->id == 86 || leaf->id == 87);
+    PromptItem items[CAPTION_SPR_NUM];
+    int count = 0;
+    int direction_row = -1;
+    for (int i = 0; i < line.num; ++i)
+    {
+        const CAPTION_ITEM &item = line.item[i];
+        const int index = item.spr;
+        if (item.y >= 448 || index == 9)
+            continue;
+
+        // The file menu's title graphic occupies the normal guide row.
+        const int y = file_menu ? 68 : item.y;
+        const bool direction_pair = index == 6 || index == 7;
+        if (direction_pair)
+            direction_row = y;
+        u_char *word = index >= 11 && index <= 31 ? words[index - 11] : nullptr;
+        if (no == 4 && index == 19)
+            word = sort_photos;
+        const int width = word != nullptr ? MsgGetLineWidth(word, nullptr) :
+                          direction_pair ? 48 : index == 8 ? 52 :
+                          static_cast<int>(caption_spr[index].w);
+        items[count++] = {index, item.x, y, width, word};
+    }
+
+    // Leave room for two full keycaps per direction pair. Preserve the row's
+    // right alignment and shift earlier items only where their bounds meet.
+    if (direction_row >= 0)
+    {
+        std::sort(items, items + count, [](const PromptItem &a, const PromptItem &b) {
+            return a.y == b.y ? a.x < b.x : a.y < b.y;
+        });
+        int right = 640;
+        for (int i = count - 1; i >= 0; --i)
+        {
+            PromptItem &item = items[i];
+            if (item.y != direction_row)
+                continue;
+            item.x = std::min(item.x, right - item.width);
+            right = item.x - 2;
+        }
+    }
+
+    for (int i = 0; i < count; ++i)
+    {
+        const PromptItem &item = items[i];
+        const int index = item.index;
+        if (item.word != nullptr)
+        {
+            DISP_STR disp;
+            MsgDispStrInit(&disp, item.word, item.x, item.y, 0x2d, alpha, 0x20, 0, 0);
+            MsgSetColorRGB(&disp, 0xa0, 0xa0, 0xa0);
+            PrintMsgZ(&disp, 1);
+            ReiPan_MenuMouseNoteItem(handle, 0x3e8 + index, -1, nullptr,
+                item.x, item.y, item.width, 24, alpha);
+            continue;
+        }
+
+        int first = index == 32 ? REIPAN_MENU_R1 : buttons[index][0];
+        const int second = index == 32 ? -1 : buttons[index][1];
+        if (index < 2)
+            first = ReiPan_InputButtonForPadMask(pad_key[index == 0 ? PAD_KEY_OK : PAD_KEY_CANCEL]);
+        const int part = second >= 0 ? item.width / 2 : item.width;
+        SetFontEnvZ();
+        if (index == 6 || index == 7)
+        {
+            const int stick_dpad = pad_wrk[0].stick_dpad;
+            MsgDrawInputPrompt(ReiPan_InputGetDirectionPrompt(first, stick_dpad),
+                               item.x, item.y + 1, part, 22, alpha);
+            MsgDrawInputPrompt(ReiPan_InputGetDirectionPrompt(second, stick_dpad),
+                               item.x + part, item.y + 1, part, 22, alpha);
+        }
+        else
+        {
+            MsgDrawButtonPrompt(first, item.x, item.y + 1, part, 22, alpha);
+            if (second >= 0)
+                MsgDrawButtonPrompt(second, item.x + part, item.y + 1, part, 22, alpha);
+        }
+        ReiPan_MenuMouseNoteItem(handle, 0x3e8 + index, -1, nullptr,
+            item.x, item.y, item.width, 24, alpha);
+    }
+    SetDefaultGsDrawState();
+}
+#endif
 
 // The loaded pack (heap memory, sdata 0x36bec8; nullptr: not loaded).
 static void *caption_pk4;

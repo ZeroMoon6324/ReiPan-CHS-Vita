@@ -228,29 +228,32 @@ void AlbumEditCsrInit(void)
 
 // FF3 0x001225f8.
 
-// PC: the mouse. The current page's cells are the cursor's; a cell of the
-// other page moves over to it when the page can change.
+// In the enlarged view the photo grid selects photos, and OK protects them.
 static int AlbumEditCsrMouse(int lock_side)
 {
     ReiPan_MenuBox box;
+    const s_char mouse_side = (s_char)(album_edit_side ^ (lock_side == 0));
 
     ReiPan_MenuMouseBegin(REIPAN_MM_WHEEL_VERTICAL, nullptr);
     for (int cell = 0; cell < 16; cell++)
     {
-        if (AlbumViewMouseCell(album_edit_side, cell, &box))
+        if (lock_side == 0 && AlbumViewMouseCell(album_edit_side, cell, &box))
             MenuMouseCsr(ALBUM_EDIT_CSR, cell, &box);
-        if (lock_side != 0 || !AlbumViewMouseCell((s_char)(album_edit_side ^ 1), cell, &box))
+        if (!AlbumViewMouseCell(mouse_side, cell, &box))
             continue;
 
         const int click = ReiPan_MenuMouseClick(box.x, box.y, box.w, box.h);
 
         if (click || ReiPan_MenuMouseHover(box.x, box.y, box.w, box.h))
         {
-            album_edit_side ^= 1;
+            if (album_edit_side == mouse_side && album_edit_photo == cell)
+                return 0;
+
+            album_edit_side = mouse_side;
             MenuCsrSetPos(ALBUM_EDIT_CSR, cell);
             album_edit_photo = (s_char)cell;
             SndSePlay(ALBUM_CSR_SE, 100, 0x1000, 0, nullptr, 0);
-            if (click)
+            if (click && lock_side == 0)
                 ReiPan_MenuMousePress(REIPAN_MENU_CROSS);
             return 1;
         }

@@ -28,6 +28,7 @@
 
 static SDL_Gamepad *s_gamepad;
 static bool         s_prompt_gamepad;
+static bool         s_prompt_mouse;
 static int          s_ready;
 static int          s_gamepad_mappings_attempted;
 
@@ -123,6 +124,7 @@ static unsigned int s_release_mask;
 // re-runs the choice instead of keeping whatever it opened first.
 static char s_preferred_guid[REIPAN_GAMEPAD_GUID_LEN];
 static int  s_devices_dirty = 1;
+static SDL_JoystickID s_replay_gamepad;
 
 static void EnsureBindings(void)
 {
@@ -355,7 +357,11 @@ static int SelectGamepad(void)
         return s_gamepad != 0 ? 1 : 0;
     }
 
-    if (s_preferred_guid[0] != 0)
+    if (s_replay_gamepad != 0)
+    {
+        chosen = s_replay_gamepad;
+    }
+    else if (s_preferred_guid[0] != 0)
     {
         char guid[REIPAN_GAMEPAD_GUID_LEN];
         for (i = 0; i < count; i++)
@@ -458,15 +464,22 @@ void ReiPan_InputPromptEvent(const SDL_Event *event)
         if (!event->key.repeat &&
             !((event->key.mod & SDL_KMOD_ALT) != 0 &&
               (event->key.key == SDLK_RETURN || event->key.key == SDLK_KP_ENTER)))
+        {
             s_prompt_gamepad = false;
+            s_prompt_mouse = false;
+        }
         break;
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
     case SDL_EVENT_MOUSE_WHEEL:
         s_prompt_gamepad = false;
+        s_prompt_mouse = true;
         break;
     case SDL_EVENT_MOUSE_MOTION:
         if (event->motion.xrel != 0.0f || event->motion.yrel != 0.0f)
+        {
             s_prompt_gamepad = false;
+            s_prompt_mouse = true;
+        }
         break;
     case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
         if (s_gamepad != nullptr && event->gbutton.which == SDL_GetGamepadID(s_gamepad))
@@ -477,6 +490,96 @@ void ReiPan_InputPromptEvent(const SDL_Event *event)
             AbsInt(event->gaxis.value) > REIPAN_SRC_FULL / 2)
             s_prompt_gamepad = true;
         break;
+    }
+}
+
+// Test replay uses SDL's controller mappings and the regular input poll.
+// Each entry is a pad read followed by XBOX, PS, KEY or MOUSE.
+static void ReplayPromptDevice()
+{
+    static const char *step = SDL_getenv("REIPAN_PROMPT_REPLAY");
+    static long read;
+    if (step == nullptr || *step == '\0')
+        return;
+
+    ++read;
+    char *colon;
+    const long at = SDL_strtol(step, &colon, 10);
+    if (colon == step || *colon != ':')
+    {
+        SDL_Log("ReiPan: invalid prompt replay step");
+        step = nullptr;
+        return;
+    }
+    if (read < at)
+        return;
+
+    const char *mode = colon + 1;
+    const char *comma = SDL_strchr(mode, ',');
+    const size_t size = comma != nullptr ? static_cast<size_t>(comma - mode) : SDL_strlen(mode);
+    step = comma != nullptr ? comma + 1 : nullptr;
+
+    const bool xbox = size == 4 && SDL_strncmp(mode, "XBOX", size) == 0;
+    const bool ps = size == 2 && SDL_strncmp(mode, "PS", size) == 0;
+    const bool key = size == 3 && SDL_strncmp(mode, "KEY", size) == 0;
+    const bool mouse = size == 5 && SDL_strncmp(mode, "MOUSE", size) == 0;
+    if (!xbox && !ps && !key && !mouse)
+    {
+        SDL_Log("ReiPan: invalid prompt replay device");
+        return;
+    }
+
+    if (s_replay_gamepad != 0)
+    {
+        if (s_gamepad != nullptr && SDL_GetGamepadID(s_gamepad) == s_replay_gamepad)
+            CloseGamepad();
+        SDL_DetachVirtualJoystick(s_replay_gamepad);
+        s_replay_gamepad = 0;
+        s_devices_dirty = 1;
+    }
+
+    if (key || mouse)
+    {
+        SDL_Event event{};
+        event.type = key ? SDL_EVENT_KEY_DOWN : SDL_EVENT_MOUSE_BUTTON_DOWN;
+        ReiPan_InputPromptEvent(&event);
+        SDL_Log("ReiPan: prompt replay at read %ld -> %.*s", read, static_cast<int>(size), mode);
+        return;
+    }
+
+    SDL_VirtualJoystickDesc desc;
+    SDL_INIT_INTERFACE(&desc);
+    desc.type = SDL_JOYSTICK_TYPE_GAMEPAD;
+    desc.name = xbox ? "ReiPan Xbox replay" : "ReiPan PlayStation replay";
+    desc.naxes = SDL_GAMEPAD_AXIS_COUNT;
+    desc.nbuttons = 15;
+    s_replay_gamepad = SDL_AttachVirtualJoystick(&desc);
+    if (s_replay_gamepad == 0)
+    {
+        SDL_Log("ReiPan: failed to create a replay controller: %s", SDL_GetError());
+        return;
+    }
+
+    char guid[REIPAN_GAMEPAD_GUID_LEN];
+    GamepadGuidForId(s_replay_gamepad, guid, sizeof(guid));
+    char mapping[480];
+    SDL_snprintf(mapping, sizeof(mapping), "%s,%s,type:%s,"
+        "a:b0,b:b1,x:b2,y:b3,back:b4,guide:b5,start:b6,leftstick:b7,rightstick:b8,"
+        "leftshoulder:b9,rightshoulder:b10,dpup:b11,dpdown:b12,dpleft:b13,dpright:b14,"
+        "leftx:a0,lefty:a1,rightx:a2,righty:a3,lefttrigger:a4,righttrigger:a5,",
+        guid, desc.name, xbox ? "xboxone" : "ps5");
+    if (!SDL_SetGamepadMapping(s_replay_gamepad, mapping))
+    {
+        SDL_Log("ReiPan: failed to map the replay controller: %s", SDL_GetError());
+        SDL_DetachVirtualJoystick(s_replay_gamepad);
+        s_replay_gamepad = 0;
+        return;
+    }
+    s_devices_dirty = 1;
+    if (SelectGamepad())
+    {
+        SDL_Log("ReiPan: prompt replay at read %ld -> %.*s (SDL gamepad type %d)",
+                read, static_cast<int>(size), mode, SDL_GetGamepadType(s_gamepad));
     }
 }
 
@@ -529,6 +632,28 @@ static const char *KeyPromptName(SDL_Scancode code)
     }
 }
 
+static ReiPan_InputPrompt KeyboardPrompt(const ReiPan_InputSource &source)
+{
+    if (source.kind != REIPAN_SRC_KEY)
+        return {};
+
+    switch (source.code)
+    {
+    case SDL_SCANCODE_UP: return {REIPAN_PROMPT_UP, nullptr, REIPAN_PROMPT_KEYCAP};
+    case SDL_SCANCODE_DOWN: return {REIPAN_PROMPT_DOWN, nullptr, REIPAN_PROMPT_KEYCAP};
+    case SDL_SCANCODE_LEFT: return {REIPAN_PROMPT_LEFT, nullptr, REIPAN_PROMPT_KEYCAP};
+    case SDL_SCANCODE_RIGHT: return {REIPAN_PROMPT_RIGHT, nullptr, REIPAN_PROMPT_KEYCAP};
+    default:
+        return {REIPAN_PROMPT_TEXT, KeyPromptName(static_cast<SDL_Scancode>(source.code)),
+                REIPAN_PROMPT_KEYCAP};
+    }
+}
+
+static bool UsablePrompt(const ReiPan_InputPrompt &prompt)
+{
+    return prompt.symbol != REIPAN_PROMPT_TEXT || (prompt.text != nullptr && *prompt.text != '\0');
+}
+
 static ReiPan_InputPrompt PadButtonPrompt(SDL_GamepadButton button)
 {
     const SDL_GamepadButtonLabel label = s_gamepad != nullptr ?
@@ -536,31 +661,31 @@ static ReiPan_InputPrompt PadButtonPrompt(SDL_GamepadButton button)
         SDL_GetGamepadButtonLabelForType(SDL_GAMEPAD_TYPE_PS5, button);
     switch (label)
     {
-    case SDL_GAMEPAD_BUTTON_LABEL_A: return {REIPAN_PROMPT_TEXT, "A"};
-    case SDL_GAMEPAD_BUTTON_LABEL_B: return {REIPAN_PROMPT_TEXT, "B"};
-    case SDL_GAMEPAD_BUTTON_LABEL_X: return {REIPAN_PROMPT_TEXT, "X"};
-    case SDL_GAMEPAD_BUTTON_LABEL_Y: return {REIPAN_PROMPT_TEXT, "Y"};
-    case SDL_GAMEPAD_BUTTON_LABEL_CIRCLE: return {REIPAN_PROMPT_CIRCLE, nullptr};
-    case SDL_GAMEPAD_BUTTON_LABEL_CROSS: return {REIPAN_PROMPT_CROSS, nullptr};
-    case SDL_GAMEPAD_BUTTON_LABEL_TRIANGLE: return {REIPAN_PROMPT_TRIANGLE, nullptr};
-    case SDL_GAMEPAD_BUTTON_LABEL_SQUARE: return {REIPAN_PROMPT_SQUARE, nullptr};
+    case SDL_GAMEPAD_BUTTON_LABEL_A: return {REIPAN_PROMPT_TEXT, "A", REIPAN_PROMPT_FACE};
+    case SDL_GAMEPAD_BUTTON_LABEL_B: return {REIPAN_PROMPT_TEXT, "B", REIPAN_PROMPT_FACE};
+    case SDL_GAMEPAD_BUTTON_LABEL_X: return {REIPAN_PROMPT_TEXT, "X", REIPAN_PROMPT_FACE};
+    case SDL_GAMEPAD_BUTTON_LABEL_Y: return {REIPAN_PROMPT_TEXT, "Y", REIPAN_PROMPT_FACE};
+    case SDL_GAMEPAD_BUTTON_LABEL_CIRCLE: return {REIPAN_PROMPT_CIRCLE, nullptr, REIPAN_PROMPT_FACE};
+    case SDL_GAMEPAD_BUTTON_LABEL_CROSS: return {REIPAN_PROMPT_CROSS, nullptr, REIPAN_PROMPT_FACE};
+    case SDL_GAMEPAD_BUTTON_LABEL_TRIANGLE: return {REIPAN_PROMPT_TRIANGLE, nullptr, REIPAN_PROMPT_FACE};
+    case SDL_GAMEPAD_BUTTON_LABEL_SQUARE: return {REIPAN_PROMPT_SQUARE, nullptr, REIPAN_PROMPT_FACE};
     default: break;
     }
 
     const bool ps = ReiPan_InputGamepadUsesPlayStationPrompts();
     switch (button)
     {
-    case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER: return {REIPAN_PROMPT_TEXT, ps ? "L1" : "LB"};
-    case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER: return {REIPAN_PROMPT_TEXT, ps ? "R1" : "RB"};
-    case SDL_GAMEPAD_BUTTON_LEFT_STICK: return {REIPAN_PROMPT_TEXT, ps ? "L3" : "LS"};
-    case SDL_GAMEPAD_BUTTON_RIGHT_STICK: return {REIPAN_PROMPT_TEXT, ps ? "R3" : "RS"};
-    case SDL_GAMEPAD_BUTTON_START: return {REIPAN_PROMPT_TEXT, ps ? "Start" : "Menu"};
-    case SDL_GAMEPAD_BUTTON_BACK: return {REIPAN_PROMPT_TEXT, ps ? "Select" : "View"};
-    case SDL_GAMEPAD_BUTTON_DPAD_UP: return {REIPAN_PROMPT_TEXT, "Up"};
-    case SDL_GAMEPAD_BUTTON_DPAD_DOWN: return {REIPAN_PROMPT_TEXT, "Down"};
-    case SDL_GAMEPAD_BUTTON_DPAD_LEFT: return {REIPAN_PROMPT_TEXT, "Left"};
-    case SDL_GAMEPAD_BUTTON_DPAD_RIGHT: return {REIPAN_PROMPT_TEXT, "Right"};
-    default: return {REIPAN_PROMPT_TEXT, SDL_GetGamepadStringForButton(button)};
+    case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER: return {REIPAN_PROMPT_TEXT, ps ? "L1" : "LB", REIPAN_PROMPT_SHOULDER};
+    case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER: return {REIPAN_PROMPT_TEXT, ps ? "R1" : "RB", REIPAN_PROMPT_SHOULDER};
+    case SDL_GAMEPAD_BUTTON_LEFT_STICK: return {REIPAN_PROMPT_TEXT, ps ? "L3" : "LS", REIPAN_PROMPT_STICK};
+    case SDL_GAMEPAD_BUTTON_RIGHT_STICK: return {REIPAN_PROMPT_TEXT, ps ? "R3" : "RS", REIPAN_PROMPT_STICK};
+    case SDL_GAMEPAD_BUTTON_START: return {REIPAN_PROMPT_TEXT, ps ? "Options" : "Menu", REIPAN_PROMPT_KEYCAP};
+    case SDL_GAMEPAD_BUTTON_BACK: return {REIPAN_PROMPT_TEXT, ps ? "Share" : "View", REIPAN_PROMPT_KEYCAP};
+    case SDL_GAMEPAD_BUTTON_DPAD_UP: return {REIPAN_PROMPT_UP, nullptr, REIPAN_PROMPT_DIRECTION};
+    case SDL_GAMEPAD_BUTTON_DPAD_DOWN: return {REIPAN_PROMPT_DOWN, nullptr, REIPAN_PROMPT_DIRECTION};
+    case SDL_GAMEPAD_BUTTON_DPAD_LEFT: return {REIPAN_PROMPT_LEFT, nullptr, REIPAN_PROMPT_DIRECTION};
+    case SDL_GAMEPAD_BUTTON_DPAD_RIGHT: return {REIPAN_PROMPT_RIGHT, nullptr, REIPAN_PROMPT_DIRECTION};
+    default: return {REIPAN_PROMPT_TEXT, SDL_GetGamepadStringForButton(button), REIPAN_PROMPT_KEYCAP};
     }
 }
 
@@ -589,6 +714,9 @@ int ReiPan_InputGamepadUsesPlayStationPrompts(void)
 {
     if (s_gamepad == nullptr)
         return 1;
+    const SDL_GamepadButtonLabel face = SDL_GetGamepadButtonLabel(s_gamepad, SDL_GAMEPAD_BUTTON_SOUTH);
+    if (face == SDL_GAMEPAD_BUTTON_LABEL_CROSS)
+        return 1;
     const SDL_GamepadType type = SDL_GetGamepadType(s_gamepad);
     return type == SDL_GAMEPAD_TYPE_PS3 || type == SDL_GAMEPAD_TYPE_PS4 ||
            type == SDL_GAMEPAD_TYPE_PS5;
@@ -597,6 +725,19 @@ int ReiPan_InputGamepadUsesPlayStationPrompts(void)
 ReiPan_InputPrompt ReiPan_InputGetGamepadButtonPrompt(int button)
 {
     return PadButtonPrompt(static_cast<SDL_GamepadButton>(button));
+}
+
+int ReiPan_InputButtonForPadMask(unsigned int mask)
+{
+    static constexpr unsigned short masks[] = {
+        0x1000, 0x4000, 0x8000, 0x2000, 0x0010, 0x0040, 0x0080, 0x0020,
+        0x0004, 0x0001, 0x0008, 0x0002, 0x0800, 0x0100, 0x0200, 0x0400,
+    };
+    static_assert(SDL_arraysize(masks) == REIPAN_PAD_BUTTON_COUNT);
+    for (int i = 0; i < REIPAN_PAD_BUTTON_COUNT; ++i)
+        if (mask & masks[i])
+            return i;
+    return -1;
 }
 
 int ReiPan_InputInit(void)
@@ -617,6 +758,11 @@ int ReiPan_InputInit(void)
 void ReiPan_InputShutdown(void)
 {
     CloseGamepad();
+    if (s_replay_gamepad != 0)
+    {
+        SDL_DetachVirtualJoystick(s_replay_gamepad);
+        s_replay_gamepad = 0;
+    }
 }
 
 void ReiPan_InputUpdate(void)
@@ -629,6 +775,7 @@ void ReiPan_InputUpdate(void)
     memcpy(s_key_sample, s_key_pending, sizeof(s_key_sample));
     memset(s_key_pending, 0, sizeof(s_key_pending));
     SelectGamepad();
+    ReplayPromptDevice();
     ReiPan_MenuMousePoll();
     ReiPan_GameMousePoll();     /* after the menus: they have the mouse first */
     ReiPan_GyroPoll();
@@ -851,7 +998,7 @@ int ReiPan_InputGetButtonBinding(int button, ReiPan_InputButtonBinding *out)
 
 ReiPan_InputPrompt ReiPan_InputGetButtonPrompt(int button)
 {
-    const ReiPan_InputPrompt unbound = {REIPAN_PROMPT_TEXT, "-"};
+    const ReiPan_InputPrompt unbound = {REIPAN_PROMPT_TEXT, "-", REIPAN_PROMPT_KEYCAP};
     if (button < 0 || button >= REIPAN_PAD_BUTTON_COUNT)
         return unbound;
 
@@ -863,7 +1010,7 @@ ReiPan_InputPrompt ReiPan_InputGetButtonPrompt(int button)
         switch (source.kind)
         {
         case REIPAN_SRC_KEY:
-            prompt.text = KeyPromptName(static_cast<SDL_Scancode>(source.code));
+            prompt = KeyboardPrompt(source);
             break;
         case REIPAN_SRC_PAD_BUTTON:
             if (s_gamepad != nullptr &&
@@ -873,18 +1020,63 @@ ReiPan_InputPrompt ReiPan_InputGetButtonPrompt(int button)
         case REIPAN_SRC_PAD_AXIS:
             if (s_gamepad != nullptr &&
                 SDL_GamepadHasAxis(s_gamepad, static_cast<SDL_GamepadAxis>(source.code)))
+            {
                 prompt.text = PadAxisPromptName(static_cast<SDL_GamepadAxis>(source.code), source.dir);
+                prompt.shape = source.code == SDL_GAMEPAD_AXIS_LEFT_TRIGGER ||
+                               source.code == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER
+                                   ? REIPAN_PROMPT_TRIGGER : REIPAN_PROMPT_STICK;
+            }
             break;
         }
-        if (prompt.symbol == REIPAN_PROMPT_TEXT && (prompt.text == nullptr || *prompt.text == '\0'))
+        if (!UsablePrompt(prompt))
             continue;
 
-        if (s_prompt_gamepad == (source.kind != REIPAN_SRC_KEY))
+        if ((ReiPan_InputUsesGamepadPrompts() != 0) == (source.kind != REIPAN_SRC_KEY))
             return prompt;
-        if (fallback.symbol == REIPAN_PROMPT_TEXT && fallback.text == nullptr)
+        if (!UsablePrompt(fallback))
             fallback = prompt;
     }
-    return fallback.symbol == REIPAN_PROMPT_TEXT && fallback.text == nullptr ? unbound : fallback;
+    return UsablePrompt(fallback) ? fallback : unbound;
+}
+
+ReiPan_InputPrompt ReiPan_InputGetDirectionPrompt(int button, int stick_dpad)
+{
+    if (button < REIPAN_MENU_UP || button > REIPAN_MENU_RIGHT || ReiPan_InputUsesGamepadPrompts())
+        return ReiPan_InputGetButtonPrompt(button);
+
+    EnsureBindings();
+    if (stick_dpad)
+    {
+        const int axis = button == REIPAN_MENU_LEFT || button == REIPAN_MENU_RIGHT ? 0 : 1;
+        const bool negative = button == REIPAN_MENU_LEFT || button == REIPAN_MENU_UP;
+        const ReiPan_InputPrompt prompt = KeyboardPrompt(negative ? s_sticks[axis].neg : s_sticks[axis].pos);
+        if (UsablePrompt(prompt))
+            return prompt;
+    }
+
+    for (const ReiPan_InputSource &source : s_buttons[button].src)
+    {
+        const ReiPan_InputPrompt prompt = KeyboardPrompt(source);
+        if (UsablePrompt(prompt))
+            return prompt;
+    }
+    return {REIPAN_PROMPT_TEXT, "-", REIPAN_PROMPT_KEYCAP};
+}
+
+ReiPan_InputPrompt ReiPan_InputGetMouseActionPrompt(int action, int button)
+{
+    if (s_prompt_mouse && !ReiPan_InputUsesGamepadPrompts() &&
+        action >= 0 && action < REIPAN_MOUSE_ACT_COUNT)
+    {
+        ReiPan_GameMouseSettings settings;
+        ReiPan_GameMouseGetSettings(&settings);
+        static const char *const names[] = {nullptr, "L", "R", "M", "X1", "X2", "Up", "Down"};
+        static_assert(SDL_arraysize(names) == REIPAN_MOUSE_SRC_COUNT);
+        const int source = settings.bind[action];
+        if (source > REIPAN_MOUSE_SRC_NONE && source < REIPAN_MOUSE_SRC_COUNT)
+            return {REIPAN_PROMPT_TEXT, names[source], REIPAN_PROMPT_MOUSE};
+    }
+    return ReiPan_InputGetButtonPrompt(button);
 }
 
 int ReiPan_InputSetButtonBinding(int button,

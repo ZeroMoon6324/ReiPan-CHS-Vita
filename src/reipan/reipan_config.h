@@ -24,6 +24,27 @@ extern "C" {
  * accidentally persist into -- the saved settings.
  */
 
+typedef struct ReiPan_ConfigCrt
+{
+    int enabled;
+    float strength;
+    float curvature;
+    float overscan;
+    float scanline_strength;
+    float scanline_scale;
+    float scanline_thickness;
+    float mask_strength;
+    float mask_scale;
+    float vignette_strength;
+    float vignette_size;
+    float chroma_offset;
+    float blend_strength;
+    float blend_radius;
+    float noise_strength;
+    float flicker_strength;
+    float glow_strength;
+} ReiPan_ConfigCrt;
+
 typedef struct ReiPan_ConfigRenderer
 {
     int   window_mode;       /* REIPAN_WINDOW_MODE_*   */
@@ -83,6 +104,7 @@ typedef struct ReiPan_ConfigRenderer
     /* Model textures resolved once, their GS uploads then skipped.  See
      * ReiPan_RendererSetResidentTextures(). */
     int   resident_textures;     /* 0 off, 1 on                              */
+    ReiPan_ConfigCrt crt;
 } ReiPan_ConfigRenderer;
 
 /*
@@ -296,6 +318,7 @@ void ReiPan_ConfigCapture(void);
 
 /* Capture then save -- what the host UI calls after a settings change. */
 int ReiPan_ConfigCaptureAndSave(void);
+int ReiPan_ConfigRestorePortDefaults(void);
 
 #ifdef __cplusplus
 }

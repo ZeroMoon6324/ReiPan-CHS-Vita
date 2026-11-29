@@ -1,4 +1,5 @@
 #include "reipan_config.h"
+#include "reipan_crt.h"
 
 #include "io/reipan_file.h"
 #include "io/reipan_input.h"
@@ -13,6 +14,8 @@
 #include <SDL3/SDL_stdinc.h>
 
 #include <cstdio>
+#include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <string>
@@ -21,7 +24,7 @@
 /* Defaults.  The window size is the one EnsureRenderer() used before this
  * existed -- twice the ROM's 640x448 -- so a first run with no file behaves
  * exactly as the port did before settings were persisted at all. */
-ReiPan_Config reipan_config = {
+static constexpr ReiPan_Config kDefaultConfig = {
     /* .renderer = */ {
         /* .window_mode       = */ REIPAN_WINDOW_MODE_WINDOWED,
         /* .window_width      = */ 1280,
@@ -96,6 +99,7 @@ ReiPan_Config reipan_config = {
         /* On, for the same reason: the textures are the ones the GS path
          * resolves, only no longer re-sent. */
         /* .resident_textures = */ 1,
+        /* .crt               = */ kReiPanCrtDefaults,
     },
     /* .paths = */ {},
     /* .title = */ {
@@ -192,6 +196,8 @@ ReiPan_Config reipan_config = {
 #endif
     /* .finder_dpad_film = */ 1,
 };
+
+ReiPan_Config reipan_config = kDefaultConfig;
 
 namespace
 {
@@ -1405,6 +1411,15 @@ static void ConfigLoadOnce(void)
     ReadFloat("grade", "contrast", &r->grade_contrast);
     ReadFloat("grade", "gamma", &r->grade_gamma);
     ReadFloat("grade", "saturation", &r->grade_saturation);
+    ReadInt("crt", "enabled", &r->crt.enabled);
+    r->crt.enabled = r->crt.enabled != 0;
+    for (const auto &field : kReiPanCrtFields)
+    {
+        float &value = r->crt.*field.member;
+        ReadFloat("crt", field.key, &value);
+        value = std::isfinite(value) ? std::clamp(value, field.minimum, field.maximum)
+                                     : field.initial;
+    }
     ReadEnum("effects", "film_grain", kFilmGrain, &r->film_grain);
     ReadInt("finder", "surround", &r->finder_mask);
     ReadFloat("finder", "surround_blur", &r->finder_mask_blur);
@@ -1709,6 +1724,14 @@ int ReiPan_ConfigSave(void)
     /* Built once, outside the lambda, because the lambda may run twice: the
      * section is variable-length text rather than a fixed format string, and
      * regenerating it on the resize pass would be pure waste. */
+    std::string crt_section = "\n[crt]\nenabled = " + std::to_string(r->crt.enabled) + "\n";
+    for (const auto &field : kReiPanCrtFields)
+    {
+        char line[80];
+        SDL_snprintf(line, sizeof(line), "%s = %.4f\n", field.key,
+                     (double)(r->crt.*field.member));
+        crt_section += line;
+    }
     const std::string input_section = BuildInputSection();
     const std::string camera_section = BuildCameraSection() + BuildMouseSection() +
         BuildGyroSection() + BuildRumbleSection() +
@@ -1723,7 +1746,7 @@ int ReiPan_ConfigSave(void)
     const std::string title_section = TitleText();
 
     auto format = [r, &input_section, &camera_section,
-                   &title_section](char *buf, size_t cap) {
+                   &title_section, &crt_section](char *buf, size_t cap) {
         return SDL_snprintf(
         buf, cap,
         "; ReiPan settings.  Deleting this file restores the defaults.\n"
@@ -1909,7 +1932,7 @@ int ReiPan_ConfigSave(void)
         "surround_scale = %.3f\n"
         "%s"
         "\n[profiler]\nsummary = %d\nfps_only = %d\n"
-        "\n%s\n%s",
+        "\n%s\n%s%s",
         reipan_config.paths.data_folder,
         EnumToName(kWindowModes, r->window_mode),
         r->window_width,
@@ -1952,7 +1975,8 @@ int ReiPan_ConfigSave(void)
         reipan_config.profiler_summary,
         reipan_config.profiler_fps_only,
         input_section.c_str(),
-        title_section.c_str());
+        title_section.c_str(),
+        crt_section.c_str());
     };
 
     std::vector<char> text(4096);
@@ -2148,6 +2172,23 @@ void ReiPan_ConfigApply(void)
     hs.trigger_strength = rumble->trigger_strength;
     hs.camera = rumble->camera;
     ReiPan_HapticsSetSettings(&hs);
+}
+
+int ReiPan_ConfigRestorePortDefaults(void)
+{
+    ReiPan_ConfigCapture();
+    const int width = reipan_config.renderer.window_width;
+    const int height = reipan_config.renderer.window_height;
+    reipan_config.renderer = kDefaultConfig.renderer;
+    reipan_config.renderer.window_width = width;
+    reipan_config.renderer.window_height = height;
+    reipan_config.camera = kDefaultConfig.camera;
+    reipan_config.mouse = kDefaultConfig.mouse;
+    reipan_config.gyro = kDefaultConfig.gyro;
+    reipan_config.rumble = kDefaultConfig.rumble;
+    reipan_config.finder_dpad_film = kDefaultConfig.finder_dpad_film;
+    ReiPan_ConfigApply();
+    return ReiPan_ConfigCaptureAndSave();
 }
 
 void ReiPan_ConfigCapture(void)

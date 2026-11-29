@@ -1662,6 +1662,7 @@ int one_StoryMenu_FileFirst(void)
         return 0;
 
     case 1:
+        ReiPan_MenuMouseConfirm();
         if (LayoutAnimGetState(file_first_anim) != 4)
         {
             return 0;

@@ -70,6 +70,7 @@ static float frame_time_scale_60 = 1.0f;    // sdata 0x372648
 static float frame_time_scale_50 = 1.2f;    // sdata 0x37264c
 
 static int SYSTEM_VBLANK_WAIT_NUM = kGameVBlanksPerTick;
+static int native_pending_fields;
 static int vblank_sema;                     // sbss  0x373994
 static sceDmaChan *dma_vif1;                // sbss  0x373980: channel 1, cached by PacketBufKick
 
@@ -707,6 +708,7 @@ void InitVBlank(void)
     struct SemaParam semap;
 
     SetVBlankWaitNum(kGameVBlanksPerTick);
+    native_pending_fields = 0;
     semap.initCount = 0;
     semap.maxCount  = 0x7fffffff;
     vblank_sema = CreateSema(&semap);
@@ -759,26 +761,30 @@ void WaitVBlank(void)
     // PC: the platform's pacing override (a profiler harness) may replace the
     // game's wait count; it returns the game's own value when off.
     target = ReiPan_ResolveVBlankWait(SYSTEM_VBLANK_WAIT_NUM);
-    remain = (target - count) - 1;
-
     // PC: time the wait for the profiler, so its Game CPU figure is the
     // frame's work and not the work plus the fields spent idle here.  Without
     // this a frame that overran by a little and then waited out the next
     // field read as a frame that took that long to compute.
     wait_start = ReiPan_ProfilerNow();
-    waits = 0;
-    if (remain > 0)
+    if (kGameTicksPerDiscFrame > 1 && target == 1)
     {
-        waits += remain;
-        do
-        {
-            remain--;
-            WaitSema(vblank_sema);
-        } while (remain != 0);
+        // Keep a brief backlog after a slow frame and discard time spent
+        // outside the loop during loads or while the machine was suspended.
+        constexpr int max_catch_up_fields = 3;
+        int available = count + native_pending_fields;
+        if (available > max_catch_up_fields)
+            available = 1;
+        waits = available == 0;
+        native_pending_fields = waits ? 0 : available - 1;
     }
-    if (kGameTicksPerDiscFrame == 1 || count < target)
+    else
     {
-        ++waits;
+        native_pending_fields = 0;
+        remain = target - count;
+        waits = remain > 0 ? remain : kGameTicksPerDiscFrame == 1;
+    }
+    for (int i = 0; i < waits; ++i)
+    {
         WaitSema(vblank_sema);
     }
     ReiPan_ProfilerRecordVblankPacing(ReiPan_ProfilerNow() - wait_start,

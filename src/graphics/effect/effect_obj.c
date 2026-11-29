@@ -4461,14 +4461,15 @@ void EffectLightComeInExecOne(LIGHT_COME_IN_DATA *pData, int AlphaCalcMode)
         u = 0x270b;
     else
         u = 0x271e;
-    AddS = (float)(u - 10000) / 10000.0f;                       // rdata 0x36e6cc
+    const float step = GetFrameTimeScale();
+    AddS = (float)(u - 10000) * step / 10000.0f;                // rdata 0x36e6cc
     if (pData->Type == 1)
         v = 0x270d;
     else if (pData->Type == 2)
         v = 0x2708;
     else
         v = 0x270a;
-    AddT = (float)(v - 10000) / 10000.0f;
+    AddT = (float)(v - 10000) * step / 10000.0f;
     if (AddS + pData->TotalS > 1.0f)                            // rdata 0x36e6d0
         AddS -= 1.0f;
     else if (AddS + pData->TotalS < -1.0f)                      // rdata 0x36e6d4
@@ -4598,11 +4599,8 @@ static int EffectWaterFlowGetChangeFrame(int MoveType, int MoveDataNo)
 
 static void EffectWaterFlowChangeCtrl(WATER_FLOW_DATA *pData)
 {
-    if (pData->Count < EffectWaterFlowGetChangeFrame(pData->MoveType, pData->MoveDataNo))
-    {
-        pData->Count++;
-    }
-    else
+    const int length = EffectWaterFlowGetChangeFrame(pData->MoveType, pData->MoveDataNo) + 1;
+    if (++pData->Count >= length * kGameTicksPerDiscFrame)
     {
         pData->Count = 0;
         pData->MoveDataNo++;
@@ -4626,7 +4624,7 @@ static int EffectWaterFlowGetAlpha(WATER_FLOW_DATA *pData)
     if (pDat->AlphaPeriod < 1)
         return a0;
 
-    ph = pData->AlphaPhase + 3.1415927f / (float)pDat->AlphaPeriod;  // rdata 0x36e780
+    ph = pData->AlphaPhase + 3.1415927f * GetFrameTimeScale() / (float)pDat->AlphaPeriod;
     pData->AlphaPhase = ph;
     if (ph < -3.1415927f)                                           // 0x36e784
         pData->AlphaPhase = ph + 6.2831855f;                        // 0x36e788
@@ -4649,8 +4647,10 @@ static void EffectWaterFlowExecOne(WATER_FLOW_DATA *pData)
     if (pData == nullptr)
         return;
 
-    AddS = EffectWaterFlowGetAddS(pData->MoveType, pData->MoveDataNo, pData->Count);
-    AddT = EffectWaterFlowGetAddT(pData->MoveType, pData->MoveDataNo, pData->Count);
+    const int frame = pData->Count / kGameTicksPerDiscFrame;
+    const float step = GetFrameTimeScale();
+    AddS = EffectWaterFlowGetAddS(pData->MoveType, pData->MoveDataNo, frame) * step;
+    AddT = EffectWaterFlowGetAddT(pData->MoveType, pData->MoveDataNo, frame) * step;
 
     if (AddS + pData->TotalS > 1.0f)                                // rdata 0x36e6e0
         AddS -= 1.0f;
@@ -4785,7 +4785,7 @@ void EffectModelAlphaChangeReq(int Id, int AlphaStart, int AlphaEnd, int Time)
         {
             pData->AlphaStart = AlphaStart;
             pData->AlphaEnd = AlphaEnd;
-            pData->Time = Time;
+            pData->Time = Time * kGameTicksPerDiscFrame;
             pData->Counter = 0;
             gra3dSetSGDMaterialAlpha((SGDFILEHEADER *)pData->pSgdTop, (u_char)pData->AlphaStart);
         }

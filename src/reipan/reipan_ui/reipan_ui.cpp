@@ -1138,7 +1138,9 @@ void PersistSettingsIfChanged()
     /* Every field is 4 bytes, so the struct has no padding and memcmp is a
      * valid comparison.  The assert is here to fail loudly if a future field
      * breaks that rather than letting the compare read indeterminate bytes. */
-    static_assert(sizeof(ReiPan_ConfigRenderer) == 37 * sizeof(int),
+    static_assert(sizeof(ReiPan_ConfigCrt) == 17 * sizeof(int),
+                  "ReiPan_ConfigCrt gained padding; compare by field");
+    static_assert(sizeof(ReiPan_ConfigRenderer) == 37 * sizeof(int) + sizeof(ReiPan_ConfigCrt),
                   "ReiPan_ConfigRenderer gained padding; compare by field");
     static_assert(sizeof(ReiPan_ConfigTitleScene) ==
                       REIPAN_TITLE_NAME_MAX + 22 * sizeof(int),
@@ -3550,7 +3552,8 @@ bool Init(SDL_Window *window, SDL_GPUDevice *device,
 
     ImGuiIO &io = ImGui::GetIO();
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard |
-                      ImGuiConfigFlags_NavEnableGamepad;
+                      ImGuiConfigFlags_NavEnableGamepad |
+                      ImGuiConfigFlags_NoMouseCursorChange;
     io.IniFilename = nullptr;
     ApplyTormentedStyle();
     ApplyTormentedPlotStyle();

@@ -615,7 +615,7 @@ void EneActRule(ENE_WRK *ene)
         return;
     }
     if ((ene->atk_type == 3 || ene->atk_type == 10 || ene->atk_type == 11) && ene->target->dmg_time <= 0.0f)
-        ene->hold_pow -= PlyrGaugeDmgRate(GetAlbumSaveDisp());
+        ene->hold_pow -= PlyrGaugeDmgRate(GetAlbumSaveDisp()) / kGameTicksPerDiscFrame;
 }
 
 // FF3 0x0018a900: empty.

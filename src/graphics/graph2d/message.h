@@ -27,6 +27,9 @@
 #include <stddef.h>                     // offsetof
 
 #include "sdk/scetypes.h"
+#ifdef REIPAN_SLPS_25544_CHS
+#include "reipan/io/reipan_input.h"
+#endif
 
 // EE address the language's message data (MSG_OBJ + GetLanguage()) loads to.
 #define MSG_DATA_ADRS       0xfed000
@@ -161,6 +164,7 @@ void SetFontEnvZ(void);                                     // FF3 0x0020c510
 
 #ifdef REIPAN_SLPS_25544_CHS
 void MsgDrawButtonPrompt(int button, int x, int y, int width, int height, int alpha);
+void MsgDrawInputPrompt(ReiPan_InputPrompt prompt, int x, int y, int width, int height, int alpha);
 #endif
 
 void CopyStrDToStr(DISP_STR *s, const STR_DAT *d);          // FF3 0x0020c848

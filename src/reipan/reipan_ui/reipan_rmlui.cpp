@@ -1311,6 +1311,10 @@ const char *PadButtonName(SDL_GamepadButton button)
     case REIPAN_PROMPT_CROSS: return "\xc3\x97";
     case REIPAN_PROMPT_TRIANGLE: return "\xe2\x96\xb3";
     case REIPAN_PROMPT_SQUARE: return "\xe2\x96\xa1";
+    case REIPAN_PROMPT_UP: return "\xe2\x86\x91";
+    case REIPAN_PROMPT_DOWN: return "\xe2\x86\x93";
+    case REIPAN_PROMPT_LEFT: return "\xe2\x86\x90";
+    case REIPAN_PROMPT_RIGHT: return "\xe2\x86\x92";
     default: return prompt.text != nullptr ? prompt.text : "?";
     }
 }

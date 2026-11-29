@@ -181,12 +181,57 @@ div, p, h1, h2
     display: inline-block;
     padding: 0 4dp;
     margin-right: 4dp;
-    border: 1dp #5d6c70;
-    background-color: #13202a;
-    color: #e4e6dc;
+    border: 1dp #9bb4ca;
+    background-color: #101c29;
+    color: #f4f7ff;
     font-style: normal;
     font-weight: bold;
-    font-size: 9.5dp;
+    font-size: 10dp;
+}
+
+.key-face
+{
+    min-width: 13dp;
+    height: 13dp;
+    line-height: 13dp;
+    padding: 0;
+    text-align: center;
+    border-radius: 8dp;
+}
+
+.key-shoulder
+{
+    border-top-left-radius: 5dp;
+    border-top-right-radius: 5dp;
+    border-bottom-width: 2dp;
+}
+
+.key-direction
+{
+    border-left-width: 2dp;
+    border-right-width: 2dp;
+    border-radius: 2dp;
+}
+
+.key-trigger
+{
+    border-top-left-radius: 4dp;
+    border-top-right-radius: 4dp;
+    border-top-width: 2dp;
+    border-bottom-left-radius: 2dp;
+    border-bottom-right-radius: 2dp;
+}
+
+.key-stick
+{
+    border-radius: 8dp;
+    border-bottom-width: 2dp;
+}
+
+.key-mouse
+{
+    border-radius: 5dp;
+    border-top-width: 2dp;
 }
 
 /* ---- the yes / no window ---------------------------------------------- */

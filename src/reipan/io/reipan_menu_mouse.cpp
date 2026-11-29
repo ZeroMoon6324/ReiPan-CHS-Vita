@@ -3,7 +3,9 @@
 #include "reipan_input.h"
 
 #include "../rendering/reipan_renderer.h"
+#include "../reipan_ui/reipan_rmlui.h"
 #include "ingame/menu/menu_mouse.h"
+#include "main/gphase.h"
 
 #include <SDL3/SDL_events.h>
 #include <SDL3/SDL_mouse.h>
@@ -55,11 +57,12 @@ struct DrawnItems
 struct ScriptStep
 {
     int   read;
+    int   phase;
+    int   visit;
     float x;
     float y;
     int   has_pos;
-    char  action;   /* 0, L left, R right, U wheel up, D wheel down, E Enter,
-                       B Backspace */
+    char  action;   /* L/R click, H/J hold/release, U/D wheel, E/B keys */
 };
 
 struct MenuMouseState
@@ -115,6 +118,11 @@ struct MenuMouseState
     int        script_next;
     int        script_reads;
     int        script_active;
+    int        script_has_phase;
+    int        script_phase;
+    int        script_phase_reads;
+    int        script_visits[GPHASE_NUM];
+    int        script_left_down;
     float      script_x;
     float      script_y;
     int        script_inited;
@@ -215,6 +223,7 @@ void ReadPointer(ReiPan_MenuMouse *out)
         out->x = g_mm.script_x;
         out->y = g_mm.script_y;
         out->inside = 1;
+        out->left_held = g_mm.script_left_down;
         return;
     }
 
@@ -283,7 +292,8 @@ void NoteTested(float x, float y, float w, float h)
     }
 }
 
-/* "<read>:<x>,<y>[:L|R|U|D|E|B]" or "<read>:L", comma... separated by ';'. */
+/* "<read>:<x>,<y>[:L|R|H|J|U|D|E|B]" or "<read>:L", separated by ';'.
+ * A phase-relative step uses "<phase>/<visit>/<read>" as its time. */
 void ParseScript()
 {
     g_mm.script_inited = 1;
@@ -295,8 +305,8 @@ void ParseScript()
     const char *p = env;
     while (*p != '\0' && g_mm.script_count < MENU_MOUSE_SCRIPT_MAX)
     {
-        ScriptStep step;
-        memset(&step, 0, sizeof(step));
+        ScriptStep step{};
+        step.phase = -1;
         char *end = nullptr;
         step.read = (int)strtol(p, &end, 10);
         if (end == p)
@@ -304,6 +314,20 @@ void ParseScript()
             break;
         }
         p = end;
+        if (*p == '/')
+        {
+            step.phase = step.read;
+            step.visit = (int)strtol(++p, &end, 10);
+            if (end == p || *end != '/' || step.visit <= 0 ||
+                step.phase < 0 || step.phase >= GPHASE_NUM)
+                break;
+            p = end + 1;
+            step.read = (int)strtol(p, &end, 10);
+            if (end == p || step.read <= 0)
+                break;
+            p = end;
+            g_mm.script_has_phase = 1;
+        }
         while (*p == ':')
         {
             p++;
@@ -332,22 +356,107 @@ void ParseScript()
     fprintf(stderr, "[menu mouse] REIPAN_AUTOMOUSE: %d steps\n", g_mm.script_count);
 }
 
+bool RunRmlScriptStep(const ScriptStep &step)
+{
+    if (!ReiPanRml::WantsInput())
+        return false;
+    SDL_Window *window = ReiPanRml::GetWindow();
+    int width = 0;
+    int height = 0;
+    if (window == nullptr || !SDL_GetWindowSize(window, &width, &height))
+        return false;
+    const float x = g_mm.script_x * width / 640.0f;
+    const float y = g_mm.script_y * height / 448.0f;
+
+    if (step.has_pos)
+    {
+        SDL_Event event{};
+        event.type = SDL_EVENT_MOUSE_MOTION;
+        event.motion.x = x;
+        event.motion.y = y;
+        ReiPanRml::ProcessEvent(&event);
+    }
+    const auto click = [&](Uint32 type, Uint8 button) {
+        SDL_Event event{};
+        event.type = type;
+        event.button.button = button;
+        event.button.x = x;
+        event.button.y = y;
+        ReiPanRml::ProcessEvent(&event);
+    };
+    switch (step.action)
+    {
+    case 'L':
+        click(SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT);
+        click(SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT);
+        break;
+    case 'H': click(SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT); break;
+    case 'J': click(SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT); break;
+    case 'R':
+    case 'B':
+        click(SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_RIGHT);
+        click(SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_RIGHT);
+        break;
+    case 'U':
+    case 'D':
+    {
+        SDL_Event event{};
+        event.type = SDL_EVENT_MOUSE_WHEEL;
+        event.wheel.y = step.action == 'U' ? 1.0f : -1.0f;
+        ReiPanRml::ProcessEvent(&event);
+        break;
+    }
+    default: break;
+    }
+    return true;
+}
+
 void RunScript()
 {
     g_mm.script_reads++;
-    while (g_mm.script_next < g_mm.script_count &&
-           g_mm.script[g_mm.script_next].read <= g_mm.script_reads)
+    if (g_mm.script_has_phase)
     {
-        const ScriptStep &step = g_mm.script[g_mm.script_next++];
+        const GPHASE_NODE *leaf = GetGPhaseCtrl()->leaf;
+        const int phase = leaf != nullptr && leaf->state == GPHASE_STATE_RUN ? leaf->id : -1;
+        if (g_mm.script_phase != phase)
+        {
+            g_mm.script_phase = phase;
+            g_mm.script_phase_reads = 0;
+            if (phase >= 0 && phase < GPHASE_NUM)
+                g_mm.script_visits[phase]++;
+        }
+        g_mm.script_phase_reads++;
+    }
+    while (g_mm.script_next < g_mm.script_count)
+    {
+        const ScriptStep &step = g_mm.script[g_mm.script_next];
+        if (step.phase >= 0)
+        {
+            if (g_mm.script_phase != step.phase || g_mm.script_visits[step.phase] != step.visit ||
+                g_mm.script_phase_reads < step.read)
+                break;
+        }
+        else if (g_mm.script_reads < step.read)
+        {
+            break;
+        }
+        fprintf(stderr, "[menu mouse] step %d at %d (%d: %d) action %c\n",
+                ++g_mm.script_next, g_mm.script_reads, g_mm.script_phase,
+                g_mm.script_phase_reads, step.action ? step.action : '-');
         if (step.has_pos)
         {
             g_mm.script_x = step.x;
             g_mm.script_y = step.y;
-            g_mm.pending_moved = 1;
         }
+        if (RunRmlScriptStep(step))
+            continue;
+        if (step.has_pos)
+            g_mm.pending_moved = 1;
         switch (step.action)
         {
         case 'L': g_mm.pending_left++; break;
+        case 'H': g_mm.script_left_down = 1; break;
+        case 'J': g_mm.script_left_down = 0; break;
         case 'R': g_mm.pending_right++; break;
         case 'U': g_mm.pending_wheel_y++; break;
         case 'D': g_mm.pending_wheel_y--; break;

@@ -9,6 +9,7 @@
  * ======================================================================== */
 #include "common/cmn_fade_layer.h"
 
+#include "common/cmn_caption.h"
 #include "graphics/gs_reg.h"                            // SetGsRegCached
 #include "ingame/ingame_wrk.h"                          // ingame_wrk.plyr_wrk
 #include "ingame/story_menu_map.h"                      // IsMapEnable
@@ -224,6 +225,9 @@ void capCtl::DrawIdle()
         BpSetDrawGsRegs();
         SetGsRegCached(0x100000065, 0x14, 1);           // reg 0x14
         BpCtlDrawOne(handle);
+#ifdef REIPAN_SLPS_25544_CHS
+        CmnCaptionDrawPrompts(label, alpha, handle);
+#endif
     }
 }
 
@@ -260,6 +264,9 @@ void capCtl::Draw()
             BpSetDrawGsRegs();
             SetGsRegCached(0x100000065, 0x14, 1);       // reg 0x14
             BpCtlDrawOne(handle);
+#ifdef REIPAN_SLPS_25544_CHS
+            CmnCaptionDrawPrompts(label, alpha, handle);
+#endif
             return;
         }
         label = idle_label;

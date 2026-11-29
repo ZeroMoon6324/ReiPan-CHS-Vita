@@ -2937,10 +2937,9 @@ void EffSoraDrawSub(EFF_SORA_DAT *dat, float *rot)
     scroll = 0;
     if (dat->period > 0)
     {
-        scroll = ((sora_scroll << 12) / dat->period) & 0x7ff;
-        sora_scroll++;
-        if (sora_scroll >= dat->period)
-            sora_scroll -= dat->period;
+        const int period = dat->period * kGameTicksPerDiscFrame;
+        scroll = (int)(((long long)sora_scroll * 4096 / period) & 0x7ff);
+        sora_scroll = (sora_scroll + 1) % period;
     }
     if (rot[0] < -0.3f)                 // rdata 0x36efd0
         return;
@@ -3715,6 +3714,7 @@ static void EffMenuBgFogDraw(float rate)
     int i, x, y;
     float vx0, vy0, vx1, vy1;
     int   xs, ys, xe, ye;
+    const float step = GetFrameTimeScale();
 
     ReiPan_RendererGetViewBounds(&vx0, &vy0, &vx1, &vy1);  // PC
     xs = (int)floorf(vx0 / (float)sp->w) * (int)sp->w;
@@ -3726,12 +3726,12 @@ static void EffMenuBgFogDraw(float rate)
     {
         int a;
 
-        eff_menu_bg.u[i] += du[i];
+        eff_menu_bg.u[i] += du[i] * step;
         if (1.0f < eff_menu_bg.u[i])
             eff_menu_bg.u[i] -= 1.0f;
         else if (eff_menu_bg.u[i] < 0.0f)
             eff_menu_bg.u[i] += 1.0f;
-        eff_menu_bg.v[i] += dv[i];
+        eff_menu_bg.v[i] += dv[i] * step;
         if (1.0f < eff_menu_bg.v[i])
             eff_menu_bg.v[i] -= 1.0f;
         else if (eff_menu_bg.v[i] < 0.0f)

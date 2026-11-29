@@ -1,6 +1,7 @@
 #include "reipan_rml_common.h"
 #include "reipan_rmlui.h"
 #include "reipan_ui_locale.h"
+#include "../io/reipan_input.h"
 
 #include "ingame/sound/snd_ctrl.h"      // SndSePlay
 
@@ -59,6 +60,22 @@ std::string PromptsRml(const Prompt *prompts, int count)
 {
     const bool pad = ReiPanRml::UsingPad();
     std::string rml;
+    const auto badge = [&](std::string_view label, ReiPan_InputPromptShape shape) {
+        rml += "<span class=\"key";
+        switch (shape)
+        {
+        case REIPAN_PROMPT_FACE: rml += " key-face"; break;
+        case REIPAN_PROMPT_SHOULDER: rml += " key-shoulder"; break;
+        case REIPAN_PROMPT_DIRECTION: rml += " key-direction"; break;
+        case REIPAN_PROMPT_MOUSE: rml += " key-mouse"; break;
+        case REIPAN_PROMPT_TRIGGER: rml += " key-trigger"; break;
+        case REIPAN_PROMPT_STICK: rml += " key-stick"; break;
+        default: break;
+        }
+        rml += "\">";
+        rml += Escape(ReiPanUiLocale::Translate(label));
+        rml += "</span>";
+    };
     for (int i = 0; i < count; i++)
     {
         const Prompt &prompt = prompts[i];
@@ -69,19 +86,31 @@ std::string PromptsRml(const Prompt *prompts, int count)
             rml += prompt.id;
             rml += "\"";
         }
-        std::string key = pad ? ReiPanRml::PadButtonName(prompt.pad) : prompt.key;
-        if (pad && prompt.pad_text != nullptr)
+        rml += ">";
+        if (pad && prompt.pad_text == nullptr)
         {
-            key = prompt.pad_text;
+            badge(ReiPanRml::PadButtonName(prompt.pad),
+                  ReiPan_InputGetGamepadButtonPrompt(prompt.pad).shape);
+            if (prompt.pad_pair != SDL_GAMEPAD_BUTTON_INVALID)
+            {
+                rml += "/";
+                badge(ReiPanRml::PadButtonName(prompt.pad_pair),
+                      ReiPan_InputGetGamepadButtonPrompt(prompt.pad_pair).shape);
+            }
         }
-        else if (pad && prompt.pad_pair != SDL_GAMEPAD_BUTTON_INVALID)
+        else
         {
-            key += " / ";
-            key += ReiPanRml::PadButtonName(prompt.pad_pair);
+            std::string_view keys = pad ? prompt.pad_text : prompt.key;
+            const ReiPan_InputPromptShape shape = pad ? REIPAN_PROMPT_TRIGGER
+                                                     : REIPAN_PROMPT_KEYCAP;
+            for (std::size_t split; (split = keys.find(" / ")) != std::string_view::npos;)
+            {
+                badge(keys.substr(0, split), shape);
+                rml += "/";
+                keys.remove_prefix(split + 3);
+            }
+            badge(keys, shape);
         }
-        rml += "><span class=\"key\">";
-        rml += Escape(ReiPanUiLocale::Translate(key));
-        rml += "</span>";
         rml += Escape(ReiPanUiLocale::Translate(prompt.action));
         rml += "</span>";
     }

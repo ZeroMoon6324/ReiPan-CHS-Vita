@@ -460,6 +460,7 @@ struct DrawCommand
     bool depth_write;
     bool reverse_winding;
     GsScissor scissor;
+    ReiPan_QuadFrame quad_frame = REIPAN_QUAD_SCENE;
     /* The scissor box rides on a world point under frame smoothing's
      * in-between cameras: gra3dMirror.c's box around the mirror, which the CPU
      * worked out for the frame's own camera.  The point's clip position, z
@@ -630,6 +631,7 @@ static const ShaderFormatInfo kShaderFormats[] = {
 };
 
 SDL_Window *g_window;
+SDL_Cursor *g_menu_cursor;
 SDL_GPUDevice *g_device;
 
 /* ------------------------------------------------------------------------
@@ -2585,6 +2587,11 @@ SDL_GPUShader *g_present_vertex_shader;
 SDL_GPUShader *g_present_fragment_shader;
 SDL_GPUTextureFormat g_present_pipeline_format = SDL_GPU_TEXTUREFORMAT_INVALID;
 bool g_present_pipeline_failed;
+
+SDL_GPUGraphicsPipeline *g_crt_pipeline;
+SDL_GPUShader *g_crt_fragment_shader;
+SDL_GPUTextureFormat g_crt_pipeline_format = SDL_GPU_TEXTUREFORMAT_INVALID;
+bool g_crt_pipeline_failed;
 
 /* Mirrors PresentUniforms in resources/shaders/hlsl/present.frag.hlsl. */
 struct PresentUniformBlock
@@ -5182,6 +5189,25 @@ bool EnsureFinderMaskPipeline()
  * every frame; the caller then falls back to the plain blit, which is the
  * pre-HDR behaviour.
  */
+SDL_GPUGraphicsPipeline *CreateFullscreenPipeline(SDL_GPUShader *fragment_shader,
+                                                   SDL_GPUTextureFormat format)
+{
+    SDL_GPUColorTargetDescription color_target{};
+    color_target.format = format;
+
+    SDL_GPUGraphicsPipelineCreateInfo info{};
+    info.vertex_shader = g_present_vertex_shader;
+    info.fragment_shader = fragment_shader;
+    info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+    info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+    info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+    info.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
+    info.multisample_state.sample_count = SDL_GPU_SAMPLECOUNT_1;
+    info.target_info.color_target_descriptions = &color_target;
+    info.target_info.num_color_targets = 1;
+    return SDL_CreateGPUGraphicsPipeline(g_device, &info);
+}
+
 bool EnsurePresentPipeline()
 {
     if (g_device == nullptr ||
@@ -5231,21 +5257,8 @@ bool EnsurePresentPipeline()
         return false;
     }
 
-    SDL_GPUColorTargetDescription color_target{};
-    color_target.format = g_swapchain_format;
-
-    SDL_GPUGraphicsPipelineCreateInfo info{};
-    info.vertex_shader = g_present_vertex_shader;
-    info.fragment_shader = g_present_fragment_shader;
-    info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-    info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
-    info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
-    info.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
-    info.multisample_state.sample_count = SDL_GPU_SAMPLECOUNT_1;
-    info.target_info.color_target_descriptions = &color_target;
-    info.target_info.num_color_targets = 1;
-
-    g_present_pipeline = SDL_CreateGPUGraphicsPipeline(g_device, &info);
+    g_present_pipeline =
+        CreateFullscreenPipeline(g_present_fragment_shader, g_swapchain_format);
     if (g_present_pipeline == nullptr)
     {
         LogSdlError("SDL_CreateGPUGraphicsPipeline(present)");
@@ -5268,6 +5281,16 @@ void ReleasePresentResources()
         SDL_ReleaseGPUGraphicsPipeline(g_device, g_present_pipeline);
         g_present_pipeline = nullptr;
     }
+    if (g_crt_pipeline != nullptr)
+    {
+        SDL_ReleaseGPUGraphicsPipeline(g_device, g_crt_pipeline);
+        g_crt_pipeline = nullptr;
+    }
+    if (g_crt_fragment_shader != nullptr)
+    {
+        SDL_ReleaseGPUShader(g_device, g_crt_fragment_shader);
+        g_crt_fragment_shader = nullptr;
+    }
     if (g_present_vertex_shader != nullptr)
     {
         SDL_ReleaseGPUShader(g_device, g_present_vertex_shader);
@@ -5287,6 +5310,8 @@ void ReleasePresentResources()
     }
     g_present_pipeline_format = SDL_GPU_TEXTUREFORMAT_INVALID;
     g_present_pipeline_failed = false;
+    g_crt_pipeline_format = SDL_GPU_TEXTUREFORMAT_INVALID;
+    g_crt_pipeline_failed = false;
 }
 
 /*
@@ -5402,6 +5427,70 @@ bool RecordPresentPass(SDL_GPUCommandBuffer *cmd,
     binding.sampler = g_samplers[0][0][0][0];
     SDL_BindGPUFragmentSamplers(pass, 0, &binding, 1);
 
+    SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+    SDL_EndGPURenderPass(pass);
+    return true;
+}
+
+bool EnsureCrtPipeline(SDL_GPUTextureFormat format)
+{
+    if (g_crt_pipeline_format == format &&
+        (g_crt_pipeline != nullptr || g_crt_pipeline_failed))
+        return g_crt_pipeline != nullptr;
+
+    if (g_crt_pipeline != nullptr)
+        SDL_ReleaseGPUGraphicsPipeline(g_device, g_crt_pipeline);
+    g_crt_pipeline = nullptr;
+    g_crt_pipeline_format = format;
+
+    if (g_present_vertex_shader == nullptr)
+        g_present_vertex_shader = LoadShader("present.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
+    if (g_crt_fragment_shader == nullptr)
+        g_crt_fragment_shader = LoadShader("crt.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1);
+    if (g_present_vertex_shader != nullptr && g_crt_fragment_shader != nullptr)
+        g_crt_pipeline = CreateFullscreenPipeline(g_crt_fragment_shader, format);
+    g_crt_pipeline_failed = g_crt_pipeline == nullptr;
+    if (g_crt_pipeline_failed)
+        LogSdlError("SDL_CreateGPUGraphicsPipeline(CRT)");
+    return !g_crt_pipeline_failed;
+}
+
+bool RecordCrtPass(SDL_GPUCommandBuffer *cmd, const SDL_GPUBlitInfo &blit,
+                   SDL_GPUTextureFormat format)
+{
+    if (!EnsureCrtPipeline(format))
+        return false;
+
+    const auto &crt = reipan_config.renderer.crt;
+    const auto &source = blit.source;
+    const auto &dst = blit.destination;
+    const float uniforms[][4] = {
+        {(float)source.w, (float)source.h},
+        {(float)dst.w, (float)dst.h, (float)dst.x, (float)dst.y},
+        {crt.strength, crt.curvature, crt.overscan, crt.scanline_strength},
+        {crt.scanline_scale, crt.scanline_thickness, crt.mask_strength, crt.mask_scale},
+        {crt.vignette_strength, crt.vignette_size, crt.chroma_offset, crt.blend_strength},
+        {crt.blend_radius, crt.noise_strength, crt.flicker_strength, crt.glow_strength},
+        {(float)((double)(SDL_GetTicks() % 600000) * 0.001)},
+    };
+
+    SDL_GPUColorTargetInfo target{};
+    target.texture = dst.texture;
+    target.load_op = SDL_GPU_LOADOP_LOAD;
+    target.store_op = SDL_GPU_STOREOP_STORE;
+    SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(cmd, &target, 1, nullptr);
+    if (pass == nullptr)
+        return false;
+
+    const SDL_GPUViewport viewport{(float)dst.x, (float)dst.y,
+                                   (float)dst.w, (float)dst.h, 0.0f, 1.0f};
+    SDL_SetGPUViewport(pass, &viewport);
+    SDL_BindGPUGraphicsPipeline(pass, g_crt_pipeline);
+    SDL_PushGPUFragmentUniformData(cmd, 0, uniforms, (Uint32)sizeof(uniforms));
+    SDL_GPUTextureSamplerBinding binding{};
+    binding.texture = source.texture;
+    binding.sampler = g_samplers[0][0][1][1];
+    SDL_BindGPUFragmentSamplers(pass, 0, &binding, 1);
     SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
     SDL_EndGPURenderPass(pass);
     return true;
@@ -10418,6 +10507,21 @@ bool EnsureRenderer()
     /* atexit is LIFO: shut the UIs down first, then release cache
      * resources. */
     std::atexit(ShutdownMeshCache);
+    char cursor_path[1024];
+    if (ReiPan_PathResolveAsset("resources/ui/reipan_cursor.png", cursor_path,
+                                sizeof(cursor_path)))
+    {
+        if (SDL_Surface *surface = SDL_LoadPNG(cursor_path))
+        {
+            g_menu_cursor = SDL_CreateColorCursor(surface, 0, 0);
+            SDL_DestroySurface(surface);
+            if (g_menu_cursor != nullptr)
+            {
+                SDL_SetCursor(g_menu_cursor);
+                std::atexit([] { SDL_DestroyCursor(g_menu_cursor); });
+            }
+        }
+    }
     std::atexit(ReiPanUi::Shutdown);
     std::atexit(ReiPanRml::Shutdown);
 
@@ -10591,31 +10695,44 @@ void BuildQuadVertices(SpriteVertex *vertices, const float *xy, const float *uv,
  * literally is 1x1 and would blank the screen for any draw that slipped
  * between the two.
  */
+float QuadHorizontalOffset(ReiPan_QuadFrame frame)
+{
+    const float margin = (g_view_extend_x - 1.0f) * (float)kLogicalWidth * 0.5f;
+    if (frame == REIPAN_QUAD_LEFT)
+        return -margin;
+    if (frame == REIPAN_QUAD_RIGHT)
+        return margin;
+    return 0.0f;
+}
+
+float QuadZoom(ReiPan_QuadFrame frame)
+{
+    return frame == REIPAN_QUAD_BACKDROP ? std::max(g_view_extend_x, g_view_extend_y)
+                                          : 1.0f;
+}
+
 bool BuildScissorRect(const DrawCommand &draw, int target_width,
                       int target_height, SDL_Rect *out)
 {
-    if (draw.scissor.x1 <= draw.scissor.x0 || draw.scissor.y1 <= draw.scissor.y0)
-    {
+    const GsScissor &scissor = draw.scissor;
+    if (scissor.x1 <= scissor.x0 || scissor.y1 <= scissor.y0 ||
+        (scissor.x0 <= 0 && scissor.y0 <= 0 && scissor.x1 >= kLogicalWidth - 1 &&
+         scissor.y1 >= kLogicalHeight - 1))
         return false;
-    }
-    if (draw.scissor.x0 <= 0 && draw.scissor.y0 <= 0 &&
-        draw.scissor.x1 >= kLogicalWidth - 1 &&
-        draw.scissor.y1 >= kLogicalHeight - 1)
-    {
-        return false;
-    }
 
-    float scale_x = draw.preserve_original_aspect ? 1.0f / g_view_extend_x : 1.0f;
-    float scale_y = draw.preserve_original_aspect ? 1.0f / g_view_extend_y : 1.0f;
+    const float zoom = QuadZoom(draw.quad_frame);
+    const float scale_x = draw.preserve_original_aspect ? zoom / g_view_extend_x : 1.0f;
+    const float scale_y = draw.preserve_original_aspect ? zoom / g_view_extend_y : 1.0f;
+    const float offset_x = QuadHorizontalOffset(draw.quad_frame);
 
     /* SCAX1 / SCAY1 are inclusive on the GS, so the box ends one past them. */
-    float left = (ScreenXToClip((float)draw.scissor.x0) * scale_x * 0.5f + 0.5f) *
+    float left = (ScreenXToClip((float)scissor.x0 + offset_x) * scale_x * 0.5f + 0.5f) *
                  (float)target_width;
-    float right = (ScreenXToClip((float)(draw.scissor.x1 + 1)) * scale_x * 0.5f + 0.5f) *
+    float right = (ScreenXToClip((float)(scissor.x1 + 1) + offset_x) * scale_x * 0.5f + 0.5f) *
                   (float)target_width;
-    float top = (0.5f - ScreenYToClip((float)draw.scissor.y0) * scale_y * 0.5f) *
+    float top = (0.5f - ScreenYToClip((float)scissor.y0) * scale_y * 0.5f) *
                 (float)target_height;
-    float bottom = (0.5f - ScreenYToClip((float)(draw.scissor.y1 + 1)) * scale_y * 0.5f) *
+    float bottom = (0.5f - ScreenYToClip((float)(scissor.y1 + 1)) * scale_y * 0.5f) *
                    (float)target_height;
 
     /* A box worked out for the frame's camera, carried to an in-between one
@@ -10640,7 +10757,8 @@ bool BuildScissorRect(const DrawCommand &draw, int target_width,
 
     if (x1 <= x0 || y1 <= y0)
     {
-        return false;
+        *out = {};
+        return true;
     }
 
     out->x = x0;
@@ -10935,7 +11053,8 @@ void QueueQuad(SDL_GPUTexture *texture, int texture_width, int texture_height,
                DrawSource source = DRAW_SOURCE_GENERIC,
                bool depth_test = false,
                GsDepthCompare depth_compare = GS_DEPTH_GEQUAL,
-               bool clip_z_reversed = false)
+               bool clip_z_reversed = false,
+               ReiPan_QuadFrame quad_frame = REIPAN_QUAD_SCENE)
 {
     static const int indices[6] = {0, 1, 2, 2, 1, 3};
 
@@ -10963,6 +11082,7 @@ void QueueQuad(SDL_GPUTexture *texture, int texture_width, int texture_height,
         command.mag_linear = true;
     }
     command.preserve_original_aspect = preserve_original_aspect;
+    command.quad_frame = quad_frame;
     command.clip_z_reversed = clip_z_reversed;
     ApplyGsDrawEnv(command);
     SetCameraFollow(command, CAMERA_FOLLOW_NONE);
@@ -11171,6 +11291,7 @@ bool ResidentDrawContinues(const DrawCommand &previous, const DrawCommand &next)
            previous.mag_linear == next.mag_linear &&
            previous.preserve_original_aspect ==
                next.preserve_original_aspect &&
+           previous.quad_frame == next.quad_frame &&
            previous.transform_mesh == next.transform_mesh &&
            previous.fragment_lighting == next.fragment_lighting &&
            (!next.fragment_lighting ||
@@ -11360,6 +11481,8 @@ void DrawQueuedSprites(SDL_GPURenderPass *pass, SDL_GPUCommandBuffer *cmd,
         bool want_scissor = BuildScissorRect(draw, (int)target_width,
                                              (int)target_height,
                                              &scissor_rect);
+        if (want_scissor && (scissor_rect.w == 0 || scissor_rect.h == 0))
+            continue;
         if (want_scissor || scissor_active)
         {
             SDL_Rect full{0, 0, (int)target_width, (int)target_height};
@@ -12239,6 +12362,13 @@ void UploadFrameResources(SDL_GPUCommandBuffer *cmd,
  *    already taken by the real present; retaking them from an in-between would
  *    hand the game a picture it never simulated.
  */
+bool FullSmokeShot()
+{
+    static const bool enabled = std::getenv("REIPAN_SHOT_DIR") != nullptr &&
+                                std::getenv("REIPAN_SHOT_FULL_FRAME") != nullptr;
+    return enabled;
+}
+
 void RecordFramePasses(SDL_GPUCommandBuffer *cmd,
                        SDL_GPUTexture *swapchain_texture,
                        Uint32 swapchain_width, Uint32 swapchain_height,
@@ -12273,7 +12403,7 @@ void RecordFramePasses(SDL_GPUCommandBuffer *cmd,
      * ApplyHdrComposition().
      */
     SDL_GPUTexture *output_texture = swapchain_texture;
-    if (NeedsPresentPass())
+    if (NeedsPresentPass() || FullSmokeShot())
     {
         if (EnsurePresentPipeline() &&
             EnsureOutputTexture(swapchain_width, swapchain_height))
@@ -12319,8 +12449,10 @@ void RecordFramePasses(SDL_GPUCommandBuffer *cmd,
     ComputeRenderSize(swapchain_width, swapchain_height, &render_width,
                       &render_height);
 
+    const bool crt_enabled = reipan_config.renderer.crt.enabled != 0 &&
+                             reipan_config.renderer.crt.strength > 0.001f;
     SDL_GPUTexture *scene_texture = output_texture;
-    bool render_direct = output_texture != swapchain_texture &&
+    bool render_direct = !crt_enabled && output_texture != swapchain_texture &&
                          render_width == swapchain_width &&
                          render_height == swapchain_height &&
                          output_texture_format == g_scene_format;
@@ -12798,7 +12930,8 @@ void RecordFramePasses(SDL_GPUCommandBuffer *cmd,
                           ? SDL_GPU_FILTER_NEAREST
                           : SDL_GPU_FILTER_LINEAR;
         blit.cycle = false;
-        SDL_BlitGPUTexture(cmd, &blit);
+        if (!crt_enabled || !RecordCrtPass(cmd, blit, output_texture_format))
+            SDL_BlitGPUTexture(cmd, &blit);
     }
 
     /* The host UI draws into the composite at its native size, after the
@@ -14103,6 +14236,11 @@ void ReiPan_RendererBeginFrame(void)
  * the end of a smoke run, so the shots have to be on disk as they happen.  Off
  * unless the variable is set; one synchronous read-back per shot.
  */
+static int ReadbackRgba8(SDL_GPUTexture *texture, Uint32 mirror_w, Uint32 mirror_h,
+                         unsigned char *dst, int dst_pitch,
+                         int src_x, int src_y, int src_w, int src_h,
+                         int dst_w, int dst_h, bool bgra, unsigned char alpha);
+
 static void WriteSmokeShotIfDue(void)
 {
     static const char *const dir = std::getenv("REIPAN_SHOT_DIR");
@@ -14118,10 +14256,21 @@ static void WriteSmokeShotIfDue(void)
         return;
     }
 
-    std::vector<unsigned char> pixels((size_t)kLogicalWidth * kLogicalHeight * 4);
-    if (!ReiPan_RendererReadbackScreen(pixels.data(), kLogicalWidth, 0, 0,
-                                       kLogicalWidth, kLogicalHeight,
-                                       kLogicalWidth, kLogicalHeight))
+    const bool bgra = g_output_format == SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM ||
+                      g_output_format == SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM_SRGB;
+    const bool rgba = g_output_format == kScreenMirrorFormat ||
+                      g_output_format == SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB;
+    const bool full = FullSmokeShot() && (bgra || rgba) && g_output_texture != nullptr;
+    const int width = full ? (int)g_output_width : kLogicalWidth;
+    const int height = full ? (int)g_output_height : kLogicalHeight;
+    std::vector<unsigned char> pixels((size_t)width * height * 4);
+    const int read = full ?
+        ReadbackRgba8(g_output_texture, g_output_width, g_output_height,
+                      pixels.data(), width, 0, 0, width, height, width, height,
+                      bgra, 0xff) :
+        ReiPan_RendererReadbackScreen(pixels.data(), width, 0, 0,
+                                      width, height, width, height);
+    if (!read)
     {
         return;
     }
@@ -14132,8 +14281,8 @@ static void WriteSmokeShotIfDue(void)
     }
 
     SDL_Surface *surface =
-        SDL_CreateSurfaceFrom(kLogicalWidth, kLogicalHeight, SDL_PIXELFORMAT_RGBA32,
-                              pixels.data(), kLogicalWidth * 4);
+        SDL_CreateSurfaceFrom(width, height, SDL_PIXELFORMAT_RGBA32,
+                              pixels.data(), width * 4);
     if (surface == nullptr)
     {
         LogSdlError("SDL_CreateSurfaceFrom(smoke shot)");
@@ -14417,25 +14566,22 @@ void ReiPan_RendererCaptureScreen(unsigned int addr)
  * same call.  One stall per photograph, against a frame the GPU finished long
  * ago, so the fence is already signalled in practice.
  */
-int ReiPan_RendererReadbackScreen(unsigned char *dst, int dst_pitch,
-                                  int src_x, int src_y, int src_w, int src_h,
-                                  int dst_w, int dst_h)
+static int ReadbackRgba8(SDL_GPUTexture *texture, Uint32 mirror_w, Uint32 mirror_h,
+                         unsigned char *dst, int dst_pitch,
+                         int src_x, int src_y, int src_w, int src_h,
+                         int dst_w, int dst_h, bool bgra, unsigned char alpha)
 {
     if (dst_pitch <= 0)
     {
         dst_pitch = dst_w;
     }
     if (dst == nullptr || dst_w <= 0 || dst_h <= 0 || dst_pitch < dst_w ||
-        src_w <= 0 ||
-        src_h <= 0 || !EnsureRenderer() || !g_screen_mirror_valid ||
-        g_screen_mirror_texture == nullptr || g_screen_mirror_width == 0 ||
-        g_screen_mirror_height == 0)
+        src_w <= 0 || src_h <= 0 || !EnsureRenderer() ||
+        texture == nullptr || mirror_w == 0 || mirror_h == 0)
     {
         return 0;
     }
 
-    const Uint32 mirror_w = g_screen_mirror_width;
-    const Uint32 mirror_h = g_screen_mirror_height;
     const Uint32 needed = mirror_w * mirror_h * 4;
 
     if (g_screen_mirror_download != nullptr &&
@@ -14475,7 +14621,7 @@ int ReiPan_RendererReadbackScreen(unsigned char *dst, int dst_pitch,
     }
 
     SDL_GPUTextureRegion region{};
-    region.texture = g_screen_mirror_texture;
+    region.texture = texture;
     region.w = mirror_w;
     region.h = mirror_h;
     region.d = 1;
@@ -14505,13 +14651,8 @@ int ReiPan_RendererReadbackScreen(unsigned char *dst, int dst_pitch,
         return 0;
     }
 
-    /* Both sides are R, G, B, A in that order now: the mirror is created as
-     * kScreenMirrorFormat rather than inheriting whichever channel order the
-     * backend gave the swapchain, and the EE buffer is always PSMCT32.  The
-     * indices are kept as named constants because the loop below reads three
-     * of the four channels by name and a bare 0/2 there reads as a typo. */
-    const int ir = 0;
-    const int ib = 2;
+    const int ir = bgra ? 2 : 0;
+    const int ib = bgra ? 0 : 2;
 
     for (int dy = 0; dy < dst_h; dy++)
     {
@@ -14557,13 +14698,23 @@ int ReiPan_RendererReadbackScreen(unsigned char *dst, int dst_pitch,
             out[0] = (unsigned char)(r / n);
             out[1] = (unsigned char)(g / n);
             out[2] = (unsigned char)(b / n);
-            /* PSMCT32 alpha on the PS2 scale: 0x80 is opaque. */
-            out[3] = 0x80;
+            out[3] = alpha;
         }
     }
 
     SDL_UnmapGPUTransferBuffer(g_device, g_screen_mirror_download);
     return 1;
+}
+
+int ReiPan_RendererReadbackScreen(unsigned char *dst, int dst_pitch,
+                                  int src_x, int src_y, int src_w, int src_h,
+                                  int dst_w, int dst_h)
+{
+    if (!g_screen_mirror_valid)
+        return 0;
+    return ReadbackRgba8(g_screen_mirror_texture, g_screen_mirror_width,
+                         g_screen_mirror_height, dst, dst_pitch,
+                         src_x, src_y, src_w, src_h, dst_w, dst_h, false, 0x80);
 }
 
 void ReiPan_RendererDrawCapturedScreen(unsigned int addr,
@@ -15017,7 +15168,8 @@ static void DrawTexturedQuadImpl(const sceGsTex0 *tex0,
                                  bool depth_test,
                                  uint64_t clamp,
                                  GsDepthCompare depth_compare,
-                                 bool clip_z_reversed = false, int font_bank = -1)
+                                 bool clip_z_reversed = false, int font_bank = -1,
+                                 ReiPan_QuadFrame frame = REIPAN_QUAD_SCENE)
 {
     SpriteVertex vertices[4];
 
@@ -15199,6 +15351,22 @@ static void DrawTexturedQuadImpl(const sceGsTex0 *tex0,
         }
     }
 
+    if (InImageSpaceWorkFrame())
+        frame = REIPAN_QUAD_SCENE;
+    float positioned[8];
+    if (frame != REIPAN_QUAD_SCENE)
+    {
+        const float zoom = QuadZoom(frame);
+        const float shift_x = QuadHorizontalOffset(frame);
+        const float center_x = (float)kLogicalWidth * 0.5f;
+        const float center_y = (float)kLogicalHeight * 0.5f;
+        for (int i = 0; i < 8; i += 2)
+        {
+            positioned[i] = (xy[i] - center_x) * zoom + center_x + shift_x;
+            positioned[i + 1] = (xy[i + 1] - center_y) * zoom + center_y;
+        }
+        xy = positioned;
+    }
     BuildQuadVertices(vertices, xy, uv, uv_scale_w, uv_scale_h,
                       Ps2ColorToFloat(r), Ps2ColorToFloat(g),
                       Ps2ColorToFloat(b), Ps2AlphaToFloat(a), ndc_z);
@@ -15220,7 +15388,7 @@ static void DrawTexturedQuadImpl(const sceGsTex0 *tex0,
 
     QueueQuad(texture, tex_width, tex_height, vertices,
               true, repeat_uv, min_linear, mag_linear, DRAW_SOURCE_GENERIC,
-              depth_test, depth_compare, clip_z_reversed);
+              depth_test, depth_compare, clip_z_reversed, frame);
 }
 
 void ReiPan_RendererDrawTexturedQuad(const sceGsTex0 *tex0,
@@ -15261,12 +15429,13 @@ void ReiPan_RendererDrawTexturedQuadClamp(const sceGsTex0 *tex0,
                                           unsigned char r,
                                           unsigned char g,
                                           unsigned char b,
-                                          unsigned char a)
+                                          unsigned char a,
+                                          ReiPan_QuadFrame frame)
 {
     const Gs2dDepth depth = ConsumeGs2dDepth();
 
     DrawTexturedQuadImpl(tex0, tex1, xy, uv, r, g, b, a, depth.ndc_z,
-                         depth.test, clamp, depth.compare);
+                         depth.test, clamp, depth.compare, false, -1, frame);
 }
 
 /*

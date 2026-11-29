@@ -30,6 +30,7 @@
 #include "system/eeiop/cddat.h"
 #include "reipan/io/reipan_file.h"
 #include "reipan/io/reipan_input.h"
+#include "reipan/io/reipan_game_mouse.h"
 #include "reipan/io/reipan_paths.h"
 #include "system/mc/prg/mc_check_card.h"    // GetAccessMemoryCardPort
 #include "system/os/eecdvd.h"           // LoadReq
@@ -322,12 +323,10 @@ static ReiPan_InputPrompt GetSlpsPrompt(u_char fn)
     default: mask = 0; break;
     }
 
-    // Low eight bits of pad_wrk.held mapped to ReiPan's logical button order.
-    static const int buttons[] = {9, 11, 8, 10, 4, 7, 5, 6};
-    for (unsigned int i = 0; i < sizeof(buttons) / sizeof(buttons[0]); i++)
-        if (mask & (1u << i))
-            return ReiPan_InputGetButtonPrompt(buttons[i]);
-    return {REIPAN_PROMPT_TEXT, "-"};
+    const int button = ReiPan_InputButtonForPadMask(mask);
+    if (fn == SLPS_PROMPT_SHUTTER)
+        return ReiPan_InputGetMouseActionPrompt(REIPAN_MOUSE_ACT_SHUTTER, button);
+    return ReiPan_InputGetButtonPrompt(button);
 }
 
 static u_char PromptGlyph(unsigned char c)
@@ -343,23 +342,170 @@ static u_char PromptGlyph(unsigned char c)
     return 0x4d;
 }
 
+static constexpr float prompt_round[][2] = {
+    {0,-1}, {0.5f,-0.866f}, {0.866f,-0.5f}, {1,0},
+    {0.866f,0.5f}, {0.5f,0.866f}, {0,1}, {-0.5f,0.866f},
+    {-0.866f,0.5f}, {-1,0}, {-0.866f,-0.5f}, {-0.5f,-0.866f},
+};
+
+static void DrawPromptLine(const float *line, const u_char *rgba, float stroke)
+{
+    // The renderer takes a separate colour for each endpoint.
+    const u_char endpoints[8] = {rgba[0], rgba[1], rgba[2], rgba[3],
+                                 rgba[0], rgba[1], rgba[2], rgba[3]};
+    ReiPan_RendererDrawLine2D(line, endpoints, stroke);
+}
+
+static void DrawPromptPath(const float (*points)[2], int count, float cx, float cy,
+                           float rx, float ry, const u_char *rgba, float stroke)
+{
+    for (int i = 0; i < count; ++i)
+    {
+        const auto &a = points[i];
+        const auto &b = points[(i + 1) % count];
+        const float line[4] = {cx + a[0] * rx, cy + a[1] * ry,
+                               cx + b[0] * rx, cy + b[1] * ry};
+        DrawPromptLine(line, rgba, stroke);
+    }
+}
+
+static void DrawPromptOutline(const DISP_STR &disp, ReiPan_InputPromptShape shape,
+                              float advance, float height)
+{
+    static constexpr float key[][2] = {
+        {-0.9f,-1}, {0.9f,-1}, {1,-0.8f}, {1,0.8f},
+        {0.9f,1}, {-0.9f,1}, {-1,0.8f}, {-1,-0.8f},
+    };
+    static constexpr float shoulder[][2] = {
+        {-0.7f,-1}, {0.7f,-1}, {1,-0.25f}, {1,1}, {-1,1}, {-1,-0.25f},
+    };
+    static constexpr float trigger[][2] = {
+        {-0.85f,-1}, {0.85f,-1}, {1,-0.65f}, {0.76f,1}, {-0.76f,1}, {-1,-0.65f},
+    };
+    static constexpr float mouse[][2] = {
+        {-0.5f,-1}, {0.5f,-1}, {0.92f,-0.68f}, {1,0}, {0.88f,0.65f}, {0.45f,1},
+        {-0.45f,1}, {-0.88f,0.65f}, {-1,0}, {-0.92f,-0.68f},
+    };
+    static constexpr float direction[][2] = {
+        {-0.56f,-1}, {0.56f,-1}, {0.56f,-0.62f}, {1,-0.62f},
+        {1,0.62f}, {0.56f,0.62f}, {0.56f,1}, {-0.56f,1},
+        {-0.56f,0.62f}, {-1,0.62f}, {-1,-0.62f}, {-0.56f,-0.62f},
+    };
+    const float (*outline)[2] = key;
+    int count = 8;
+    switch (shape)
+    {
+    case REIPAN_PROMPT_FACE:
+    case REIPAN_PROMPT_STICK: outline = prompt_round; count = 12; break;
+    case REIPAN_PROMPT_SHOULDER: outline = shoulder; count = 6; break;
+    case REIPAN_PROMPT_DIRECTION: outline = direction; count = 12; break;
+    case REIPAN_PROMPT_MOUSE: outline = mouse; count = 10; break;
+    case REIPAN_PROMPT_TRIGGER: outline = trigger; count = 6; break;
+    default: break;
+    }
+    const float cy = disp.pos_y + height * 0.5f;
+    const float cx = disp.pos_x + advance * 0.5f;
+    const float ry = (height - 2.0f) * 0.5f;
+    const float limit = (advance - 2.0f) * 0.5f;
+    const float rx = shape == REIPAN_PROMPT_FACE && ry < limit ? ry : limit;
+    // A dark fill keeps the symbol readable over bright menu textures.
+    float xy[12 * 3 * 2];
+    u_char rgba[12 * 3 * 4];
+    for (int i = 0; i < count; ++i)
+    {
+        const auto &from = outline[i];
+        const auto &to = outline[(i + 1) % count];
+        const int offset = i * 6;
+        xy[offset] = cx;
+        xy[offset + 1] = cy;
+        xy[offset + 2] = cx + from[0] * rx;
+        xy[offset + 3] = cy + from[1] * ry;
+        xy[offset + 4] = cx + to[0] * rx;
+        xy[offset + 5] = cy + to[1] * ry;
+        for (int vertex = i * 3; vertex < i * 3 + 3; ++vertex)
+        {
+            rgba[vertex * 4] = 0x10;
+            rgba[vertex * 4 + 1] = 0x1c;
+            rgba[vertex * 4 + 2] = 0x29;
+            rgba[vertex * 4 + 3] = disp.alpha;
+        }
+    }
+    ReiPan_RendererDrawSolidTriangles2D(xy, rgba, count * 3);
+    const u_char edge[4] = {0xaf, 0xcd, 0xea, disp.alpha};
+    DrawPromptPath(outline, count, cx, cy, rx, ry, edge, 1.2f);
+}
+
+static void DrawPromptSymbol(const DISP_STR &disp, ReiPan_InputPromptSymbol symbol,
+                             float advance, float height, const u_char *rgba)
+{
+    static constexpr float square[][2] = {{-1,-1}, {1,-1}, {1,1}, {-1,1}};
+    static constexpr float triangle[][2] = {{0,-1.15f}, {1,0.85f}, {-1,0.85f}};
+    const float cx = disp.pos_x + advance * 0.5f;
+    const float cy = disp.pos_y + height * 0.5f;
+    const float radius = (advance < height ? advance : height) * 0.25f;
+    constexpr float stroke = 1.6f;
+    switch (symbol)
+    {
+    case REIPAN_PROMPT_CIRCLE: DrawPromptPath(prompt_round, 12, cx, cy, radius, radius, rgba, stroke); break;
+    case REIPAN_PROMPT_SQUARE: DrawPromptPath(square, 4, cx, cy, radius, radius, rgba, stroke); break;
+    case REIPAN_PROMPT_TRIANGLE: DrawPromptPath(triangle, 3, cx, cy, radius, radius, rgba, stroke); break;
+    case REIPAN_PROMPT_CROSS:
+    {
+        const float down[] = {cx - radius, cy - radius, cx + radius, cy + radius};
+        const float up[] = {cx - radius, cy + radius, cx + radius, cy - radius};
+        DrawPromptLine(down, rgba, stroke);
+        DrawPromptLine(up, rgba, stroke);
+        break;
+    }
+    case REIPAN_PROMPT_UP:
+    case REIPAN_PROMPT_DOWN:
+    case REIPAN_PROMPT_LEFT:
+    case REIPAN_PROMPT_RIGHT:
+    {
+        const float vx = symbol == REIPAN_PROMPT_LEFT ? -radius :
+                         symbol == REIPAN_PROMPT_RIGHT ? radius : 0.0f;
+        const float vy = symbol == REIPAN_PROMPT_UP ? -radius :
+                         symbol == REIPAN_PROMPT_DOWN ? radius : 0.0f;
+        const float tip_x = cx + vx;
+        const float tip_y = cy + vy;
+        const float shaft[] = {cx - vx, cy - vy, tip_x, tip_y};
+        const float left[] = {cx - vy, cy + vx, tip_x, tip_y};
+        const float right[] = {cx + vy, cy - vx, tip_x, tip_y};
+        DrawPromptLine(shaft, rgba, stroke);
+        DrawPromptLine(left, rgba, stroke);
+        DrawPromptLine(right, rgba, stroke);
+        break;
+    }
+    default: break;
+    }
+}
+
 static void DrawMessagePrompt(const DISP_STR &disp, ReiPan_InputPrompt prompt, float advance,
                               float height = 24.0f)
 {
+    if (advance <= 4 || height <= 4)
+        return;
+    DrawPromptOutline(disp, prompt.shape, advance, height);
     const MSG_FONT_CELL &cell = msg_font_cell[1];
     const u_int z = 0xfffff - (disp.pri & 0xfffff);
-    const u_char r = msg_subtract ? 0xff - disp.r : disp.r;
-    const u_char g = msg_subtract ? 0xff - disp.g : disp.g;
-    const u_char b = msg_subtract ? 0xff - disp.b : disp.b;
+    constexpr u_char r = 0xf4;
+    constexpr u_char g = 0xf7;
+    constexpr u_char b = 0xff;
     if (prompt.symbol != REIPAN_PROMPT_TEXT)
     {
-        const float scale_w = advance / cell.w;
-        const float scale_h = height / cell.h;
-        const float scale = scale_w < scale_h ? scale_w : scale_h;
-        const float x = disp.pos_x + (advance - cell.w * scale) * 0.5f;
-        const float y = disp.pos_y + (height - cell.h * scale) * 0.5f;
-        const u_char glyph = 0x49 + prompt.symbol - REIPAN_PROMPT_CIRCLE;
-        DrawFontCell(cell, glyph, z, x, y, scale, cell.w, r, g, b, disp.alpha);
+        const u_char rgba[4] = {r, g, b, static_cast<u_char>(disp.alpha)};
+        DrawPromptSymbol(disp, prompt.symbol, advance, height, rgba);
+        return;
+    }
+    if (prompt.text == nullptr)
+        return;
+    if (strcmp(prompt.text, "-") == 0)
+    {
+        const float x = disp.pos_x + advance * 0.5f;
+        const float y = disp.pos_y + height * 0.5f;
+        const float line[] = {x - 2, y, x + 2, y};
+        const u_char rgba[4] = {r, g, b, disp.alpha};
+        DrawPromptLine(line, rgba, 1.4f);
         return;
     }
 
@@ -374,8 +520,8 @@ static void DrawMessagePrompt(const DISP_STR &disp, ReiPan_InputPrompt prompt, f
         return;
 
     // Keep the original button's advance, including in fixed-position guides.
-    const float fit = (advance - 2) / width;
-    const float max_scale = 0.9f * height / cell.h;
+    const float fit = (advance - 3.0f) / width;
+    const float max_scale = 0.84f * height / cell.h;
     const float scale = fit < max_scale ? fit : max_scale;
     float x = disp.pos_x + (advance - width * scale) * 0.5f;
     const float y = disp.pos_y + (height - cell.h * scale) * 0.5f;
@@ -391,6 +537,11 @@ static void DrawMessagePrompt(const DISP_STR &disp, ReiPan_InputPrompt prompt, f
 
 void MsgDrawButtonPrompt(int button, int x, int y, int width, int height, int alpha)
 {
+    MsgDrawInputPrompt(ReiPan_InputGetButtonPrompt(button), x, y, width, height, alpha);
+}
+
+void MsgDrawInputPrompt(ReiPan_InputPrompt prompt, int x, int y, int width, int height, int alpha)
+{
     if (!use_chs_font_widths || width <= 2 || height <= 0 || alpha <= 0)
         return;
 
@@ -405,7 +556,7 @@ void MsgDrawButtonPrompt(int button, int x, int y, int width, int height, int al
     const u_long saved_tex0 = font_tex0_host;
     font_bank_host = 0;
     font_tex0_host = fntdat[0].tex0;
-    DrawMessagePrompt(disp, ReiPan_InputGetButtonPrompt(button), width, height);
+    DrawMessagePrompt(disp, prompt, width, height);
     font_bank_host = saved_bank;
     font_tex0_host = saved_tex0;
 }

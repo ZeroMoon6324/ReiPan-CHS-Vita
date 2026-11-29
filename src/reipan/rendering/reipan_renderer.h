@@ -823,6 +823,14 @@ void ReiPan_RendererDrawTexturedQuad(const sceGsTex0 *tex0,
  * selected only when WMS and WMT both ask for it.  Nothing in the tree mixes
  * them; a mixed pair falls back to clamping rather than guessing an axis.
  */
+enum ReiPan_QuadFrame
+{
+    REIPAN_QUAD_SCENE,
+    REIPAN_QUAD_BACKDROP,
+    REIPAN_QUAD_LEFT,
+    REIPAN_QUAD_RIGHT,
+};
+
 void ReiPan_RendererDrawTexturedQuadClamp(const sceGsTex0 *tex0,
                                           const sceGsTex1 *tex1,
                                           const float *xy,
@@ -831,7 +839,8 @@ void ReiPan_RendererDrawTexturedQuadClamp(const sceGsTex0 *tex0,
                                           unsigned char r,
                                           unsigned char g,
                                           unsigned char b,
-                                          unsigned char a);
+                                          unsigned char a,
+                                          ReiPan_QuadFrame frame = REIPAN_QUAD_SCENE);
 
 /* The same quad with a depth.  For an effect particle billboard --
  * screen-space geometry standing in for a 3D primitive the GS depth-tested

@@ -5,6 +5,7 @@
 #include "reipan_ui_locale.h"
 #include "../io/reipan_input.h"
 #include "../reipan_config.h"
+#include "../reipan_crt.h"
 #include "../rendering/reipan_renderer.h"
 #include "../gameplay/reipan_over_shoulder.h"
 #include "../io/reipan_game_mouse.h"
@@ -574,6 +575,30 @@ Page DisplayPage()
     return page;
 }
 
+Page CrtPage()
+{
+    Page page{"crt", "CRT Filter", {}};
+    const auto enabled = [] { return reipan_config.renderer.crt.enabled != 0; };
+    page.rows.push_back(Toggle(
+        "CRT Filter", Fixed("Run the picture through the CRT filter."), enabled,
+        [](bool on) { reipan_config.renderer.crt.enabled = on; }));
+    for (const auto &field : kReiPanCrtFields)
+    {
+        const auto member = field.member;
+        page.rows.push_back(When(
+            Slider(field.label, Text(), field.minimum, field.maximum, field.step,
+                   [member] { return reipan_config.renderer.crt.*member; },
+                   [member](float value) { reipan_config.renderer.crt.*member = value; },
+                   Format(field.step < 0.01f ? "%.3f" : "%.2f")),
+            enabled));
+    }
+    page.rows.push_back(Action(
+        "Reset CRT", Fixed("Restore the CRT defaults."), "Reset", [] {
+            reipan_config.renderer.crt = kReiPanCrtDefaults;
+        }));
+    return page;
+}
+
 int Log2(int value)
 {
     int bits = 0;
@@ -699,6 +724,7 @@ Page GraphicsPage()
             float scale = 1.0f;
             ReiPan_RendererGetRenderResolution(nullptr, &scale);
             ReiPan_RendererSetRenderResolution(mode, scale);
+            ReiPan_ConfigCaptureAndSave();
         }));
     rows.push_back(When(
         Slider("Resolution scale",
@@ -1402,6 +1428,20 @@ void BuildPages()
     g_opt.pages.push_back(AudioPage());
     g_opt.pages.push_back(ControlsPage());
     g_opt.pages.push_back(CameraPage());
+    g_opt.pages.push_back(CrtPage());
+
+    for (Page &page : g_opt.pages)
+    {
+        page.rows.push_back(Heading(""));
+        page.rows.push_back(Action(
+            "Restore Port defaults",
+            Fixed("Restore default graphics, camera and input settings. Key bindings are kept."),
+            "Restore", [] {
+                g_opt.confirm.Open("Restore the Port's default settings?", "", [] {
+                    ReiPan_ConfigRestorePortDefaults();
+                });
+            }));
+    }
 
     using ReiPanRmlCommon::Escape;
     std::string tabs;
@@ -1854,7 +1894,9 @@ void HandlePointer(Rml::Event &event)
     }
     if (event == Rml::EventId::Mousedown)
     {
-        if (row != nullptr && row->kind == RowKind::Slider && row->IsEnabled() &&
+        if (event.GetParameter<int>("button", -1) == 0 &&
+            ref.page == g_opt.page && row != nullptr &&
+            row->kind == RowKind::Slider && row->IsEnabled() &&
             HasAncestorClass(target, "track", nullptr))
         {
             g_opt.dragging = ref;
@@ -1864,6 +1906,8 @@ void HandlePointer(Rml::Event &event)
     }
 
     /* Click. */
+    if (event != Rml::EventId::Click || event.GetParameter<int>("button", 0) != 0)
+        return;
     Rml::Element *tagged = nullptr;
     if (HasAncestorClass(target, "tab", &tagged))
     {
@@ -1891,6 +1935,8 @@ void HandlePointer(Rml::Event &event)
     {
         return;
     }
+    if (row->Selectable())
+        Select(ref.row, false);
     if (HasAncestorClass(target, "arrow", &tagged))
     {
         Adjust(*row, tagged->IsClassSet("left") ? -1 : 1);
@@ -2043,6 +2089,8 @@ int ReiPan_RmlOptionsOpen(int from)
 
 void ReiPan_RmlOptionsClose(void)
 {
+    if (g_opt.open)
+        ReiPan_ConfigCaptureAndSave();
     if (g_opt.document != nullptr)
     {
         g_opt.confirm.Close();

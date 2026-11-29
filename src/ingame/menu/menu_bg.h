@@ -29,8 +29,8 @@ struct B2D_HOOK_ARGS;                   // system/b2d/B2dCtl.h
 struct MENU_BG_WRK
 {
     /* 0x00 */ int   dir;           // +1 fading in, -1 fading out (MenuBgStop)
-    /* 0x04 */ int   fade;          // 0..0x80, + dir per MenuBgDraw: the CLUT lerp
-    /* 0x08 */ int   darken;        // 0..0x6e, + 7 dir per MenuBgDraw: SubFocus's alpha
+    /* 0x04 */ int   fade;          // 0..0x80 in units of 1 / kGameTicksPerDiscFrame
+    /* 0x08 */ int   darken;        // SubFocus alpha in the same units
     /* 0x0c */ int   handle;        // the layout's Bp handle, -1 none
     /* 0x10 */ u_char *clut_from;   // MNBG1_SITAJI_MONO_CL2 (a TIM2 with its CLUT)
     /* 0x14 */ u_char *clut_to;     // MNBG1_SITAJI_BLUE_CL2

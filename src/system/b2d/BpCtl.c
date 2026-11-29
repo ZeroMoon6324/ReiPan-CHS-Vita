@@ -25,6 +25,7 @@
 #include "system/os/system.h"           // GetPacketBufMgr
 #include "system/pad/pad_ctrl.h"        // CheckPadTrgPlaySe
 #include "system/eeiop/cddat.h"       // GetFileSize
+#include "system/eeiop/cd_file_dat.h" // The menus' backdrop packs
 #include "system/os/eecdvd.h"         // LoadReq / LoadReqGetAddr / IsLoadEnd / IsLoadEndAll
 
 // ──────────────────────────────────────────────────────────────────────
@@ -66,6 +67,31 @@ static const u_long bp_tag_num         = 0x50eb400000008001;
 
 // A textured quad with the TEX0 the last BpTex packet set and the cached
 // TEX1_1 / CLAMP_1 (BpSetDrawGsRegs). uv in texels; rgb packed 0xBBGGRR.
+static ReiPan_QuadFrame bp_quad_frame = REIPAN_QUAD_SCENE;
+
+static ReiPan_QuadFrame BpHostQuadFrame(const float *xy)
+{
+    if (bp_quad_frame == REIPAN_QUAD_BACKDROP)
+        return bp_quad_frame;
+
+    // These title ornaments do not carry controls or text hit areas.
+    const B2D_ITEM *item = B2dGetDrawItem();
+    if (item == nullptr || item->name == nullptr ||
+        (strcmp(item->name, "R title_bg") != 0 &&
+         strcmp(item->name, "R ttlbgL") != 0 &&
+         strcmp(item->name, "R ttlbgR") != 0))
+        return REIPAN_QUAD_SCENE;
+
+    float left = xy[0];
+    float right = xy[0];
+    for (int i = 2; i < 8; i += 2)
+    {
+        if (xy[i] < left) left = xy[i];
+        if (xy[i] > right) right = xy[i];
+    }
+    return left + right < 640.0f ? REIPAN_QUAD_LEFT : REIPAN_QUAD_RIGHT;
+}
+
 static void BpHostTexQuad(const float *xy, const float *uv, u_int z, u_int rgb, int alpha)
 {
     u_long tex0 = BpTexGetHostTex0();
@@ -75,7 +101,7 @@ static void BpHostTexQuad(const float *xy, const float *uv, u_int z, u_int rgb, 
                                          (const sceGsTex1 *)GetGsRegCached(SCE_GS_TEX1_1), xy, uv,
                                          *GetGsRegCached(SCE_GS_CLAMP_1), (u_char)(rgb & 0xff),
                                          (u_char)((rgb >> 8) & 0xff), (u_char)((rgb >> 16) & 0xff),
-                                         (u_char)alpha);
+                                         (u_char)alpha, BpHostQuadFrame(xy));
 }
 
 // An untextured quad in rgb[0..2] and alpha.
@@ -841,11 +867,23 @@ static int BpCtlStepLoad(BP_CTL_ENT *ent)
 // 1 while paused. FF3 0x00107568 (no Ghidra function: inside
 // BpCtlStepLoad's body; decoded from the bytes).
 
+static int BpCtlDrawLayout(const BP_CTL_ENT *ent)
+{
+    // The pieces of each backdrop share one uniform, centred transform.
+    const ReiPan_QuadFrame previous = bp_quad_frame;
+    bp_quad_frame = ent->file == MENUBG_PHF || ent->file == MENUBG_GENJITU_PHF ||
+                    ent->file == GENJITU_SVPT_BG_PHF
+                        ? REIPAN_QUAD_BACKDROP : REIPAN_QUAD_SCENE;
+    const int remaining = B2dCtlDraw(ent->handle, 0);
+    bp_quad_frame = previous;
+    return remaining;
+}
+
 static int BpCtlStepPlay(BP_CTL_ENT *ent)
 {
     if (ent->flags & BP_CTL_FLAG_PAUSE)
         return 1;
-    if (B2dCtlDraw(ent->handle, 0) == 0)
+    if (BpCtlDrawLayout(ent) == 0)
         ent->flags = (ent->flags & ~BP_CTL_STATE_MASK) | BP_CTL_STATE_END;
     return 0;
 }
@@ -856,7 +894,7 @@ static int BpCtlStepPlay(BP_CTL_ENT *ent)
 static int BpCtlStepEnd(BP_CTL_ENT *ent)
 {
     if (!(ent->flags & BP_CTL_FLAG_PAUSE))
-        B2dCtlDraw(ent->handle, 0);
+        BpCtlDrawLayout(ent);
     return 0;
 }
 

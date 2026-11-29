@@ -31,6 +31,7 @@
 #include "system/b2d/BpCtl.h"           // BpCtl*, B2dDrawSpriteDirect, BpPlayLabel*, B2dCtlGetLongestPart, B2dPartIsPlaying, B2dItemIsPlaying
 #include "system/b2d/BpTex.h"           // BpTexSetClut
 #include "system/eeiop/cd_file_dat.h"   // MNBG1_SITAJI_*_CL2
+#include "system/os/system.h"          // kGameTicksPerDiscFrame
 #include "system/eeiop/cddat.h"         // GetFileSize
 #include "system/os/eecdvd.h"           // LoadReq, IsLoadEnd
 #include "system/os/sys_heap.h"         // GetSystemHeapWrkP
@@ -74,12 +75,12 @@ int MenuBgGetDir(void)
 
 void MenuBgSetFade(int fade)
 {
-    menu_bg.fade = fade;
+    menu_bg.fade = fade * kGameTicksPerDiscFrame;
 }
 
 int MenuBgGetFade(void)
 {
-    return menu_bg.fade;
+    return menu_bg.fade / kGameTicksPerDiscFrame;
 }
 
 // ──────────────────────────────────────────────────────────────────────
@@ -180,7 +181,7 @@ static void MenuBgClutUpdate(float rate)
 static int MenuBgClutHook(const B2D_HOOK_ARGS *args)
 {
     SetGsRegCached(0x161, SCE_GS_TEX1_1, 1);    // MMAG / MMIN linear
-    MenuBgClutUpdate((float)menu_bg.fade * (1.0f / 128.0f));  // sdata 0x3711e4
+    MenuBgClutUpdate((float)menu_bg.fade / (MENU_BG_FADE_MAX * kGameTicksPerDiscFrame));
     BpTexSetClut(menu_bg.handle, (int)args->a0, menu_bg.clut_buf[menu_bg.cur]);
     B2dDrawItemDefault(args);
     SetDefaultGsDrawState();
@@ -192,7 +193,7 @@ static int MenuBgClutHook(const B2D_HOOK_ARGS *args)
 
 void MenuBgSetDarken(int alpha)
 {
-    menu_bg.darken = alpha;
+    menu_bg.darken = alpha * kGameTicksPerDiscFrame;
 }
 
 // file: the backdrop layout (with layout non-zero). The CLUT files load
@@ -276,10 +277,13 @@ void MenuBgDraw(void)
     int dir;
 
     // Cancel SubFocus's GS half-pixel bias for the host menu background.
-    SubFocus(0.1f, 0.1f, 639.9f, 447.9f, 640.0f, 448.0f, 0.5f, 0.5f, menu_bg.darken);  // sdata 0x3711ec..
+    SubFocus(0.1f, 0.1f, 639.9f, 447.9f, 640.0f, 448.0f, 0.5f, 0.5f,
+             menu_bg.darken / kGameTicksPerDiscFrame);  // sdata 0x3711ec..
     dir = menu_bg.dir;
-    menu_bg.darken    = MenuBgClamp(menu_bg.darken + dir * 7, 0, MENU_BG_DARKEN_MAX);
-    menu_bg.fade      = MenuBgClamp(menu_bg.fade + dir, 0, MENU_BG_FADE_MAX);
+    menu_bg.darken = MenuBgClamp(menu_bg.darken + dir * 7, 0,
+                                 MENU_BG_DARKEN_MAX * kGameTicksPerDiscFrame);
+    menu_bg.fade = MenuBgClamp(menu_bg.fade + dir, 0,
+                               MENU_BG_FADE_MAX * kGameTicksPerDiscFrame);
     menu_bg.clut_done = 0;
 }
 

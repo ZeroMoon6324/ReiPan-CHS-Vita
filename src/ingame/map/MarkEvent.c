@@ -9,6 +9,7 @@
 #include "ingame/map/MapLoad.h"         // MapLoadGetRoomNoNow
 #include "ingame/story_menu_map.h"       // StoryMapGetScale
 #include "ingame/plyr/player.h"         // PLYR_WRK.mh_no
+#include "system/os/system.h"
 
 // ──────────────────────────────────────────────────────────────────────
 // CMarkEvent
@@ -208,7 +209,7 @@ int LERP_F::Update()
     {
         float from = this->from;
 
-        time += 1.0f;
+        time += 1.0f / kGameTicksPerDiscFrame;
         if (to == from)
             cur = from;
         else
