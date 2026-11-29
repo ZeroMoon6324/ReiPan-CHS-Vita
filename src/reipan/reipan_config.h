@@ -282,8 +282,15 @@ typedef struct ReiPan_Config
     ReiPan_ConfigGyro     gyro;
     ReiPan_ConfigRumble   rumble;
     int overlay_menu_bar;    /* the overlay's bar is up (F1), [overlay]     */
-    int finder_dpad_film;    /* up/down switch film in the viewfinder, [input] */
+    int finder_dpad_mode;    /* ReiPan_FinderDpadMode, [input] */
 } ReiPan_Config;
+
+enum ReiPan_FinderDpadMode
+{
+    REIPAN_FINDER_DPAD_AIM = 0,
+    REIPAN_FINDER_DPAD_WALK,
+    REIPAN_FINDER_DPAD_FILM,
+};
 
 extern ReiPan_Config reipan_config;
 

@@ -55,6 +55,7 @@
 #include "system/pad/pad_ctrl.h"        // pad_key, PAD_KEY_*, CheckPadTrgPlaySe, CheckPadNowPlaySe
 #include "reipan/gameplay/reipan_mouse_actions.h"
 #include "reipan/gameplay/reipan_over_shoulder.h"   // PC: the over-the-shoulder camera
+#include "reipan/reipan_config.h"
 
 // unassigned@00229478
 
@@ -1142,6 +1143,14 @@ int PlyrFinderShotCtrl(void)
     }
     if (IsLockTblOn(0xe))
         return 0;
+
+    if (reipan_config.finder_dpad_mode == REIPAN_FINDER_DPAD_WALK &&
+        GetPhotoModeWrk()->GetMode() == PHOTO_MODE_FINDER &&
+        (plyr->_0e0 & 3) == 0 && PlyrGetFinderStickAngle() != 10.0f)
+    {
+        w1e8->mode = 0;
+        return 0;
+    }
 
     if (GetPhotoModeWrk()->GetMode() != PHOTO_MODE_REAL)
     {

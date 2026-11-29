@@ -2198,7 +2198,7 @@ int gra3dCalcVu1WideLanes(GRA3DVU1LANE *aLanes, int iMaxLanes, int type, const f
         {
             _CopyVector(pLane->vDirection, pL->vDirection);
             pLane->vParams[1] = pL->afPad0[0];
-            pLane->vParams[2] = 1.0f / (1.0f - pL->afPad0[0]);
+            pLane->vParams[2] = Ps2Divf(1.0f, 1.0f - pL->afPad0[0]);
         }
         else
         {

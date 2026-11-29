@@ -213,6 +213,19 @@ static int UnitPressureToAxis(u_char press)
     return (u_short)((p * 0x7f - 0xfe) / 0x2e);
 }
 
+static bool UnitFinderDpadStick(u_char *x, u_char *y)
+{
+    const int left  = UnitPressureToAxis(PadGetPressure(1, 0));
+    const int right = UnitPressureToAxis(PadGetPressure(0, 0));
+    const int up    = UnitPressureToAxis(PadGetPressure(2, 0));
+    const int down  = UnitPressureToAxis(PadGetPressure(3, 0));
+    if (left + right + up + down == 0)
+        return false;
+    *x = (u_char)(128 + right - left);
+    *y = (u_char)(128 + down - up);
+    return true;
+}
+
 // FF3 0x0025ef78 (Ghidra's TitleMenuMovePhase until 2026-10-14: a wrong FF2
 // match). Jump table data 0x3634f0.
 void GetStickRaw(u_char mode, u_char *x, u_char *y)
@@ -241,31 +254,21 @@ void GetStickRaw(u_char mode, u_char *x, u_char *y)
         return;
 
     case 5:
-        if (reipan_config.finder_dpad_film == 0 && opt->b12 == 1)
+        if (reipan_config.finder_dpad_mode != REIPAN_FINDER_DPAD_AIM ||
+            !UnitFinderDpadStick(x, y))
         {
-            // Left / right and up / down pressures (buttons 1 / 0, 2 / 3).
-            int l = UnitPressureToAxis(PadGetPressure(1, 0));
-            int r = UnitPressureToAxis(PadGetPressure(0, 0));
-            *x = (u_char)(r - l - 0x80);
-            int u = UnitPressureToAxis(PadGetPressure(2, 0));
-            int d = UnitPressureToAxis(PadGetPressure(3, 0));
-            *y = (u_char)(d - u - 0x80);
-        }
-        else if (opt->b13 == 0)
-        {
-            *x = PadGetAnalogRaw(2, 0);
-            *y = PadGetAnalogRaw(3, 0);
-        }
-        else
-        {
-            *x = PadGetAnalogRaw(0, 0);
-            *y = PadGetAnalogRaw(1, 0);
+            const int axis = opt->b13 == 0 ? 2 : 0;
+            *x = PadGetAnalogRaw(axis, 0);
+            *y = PadGetAnalogRaw(axis + 1, 0);
         }
         if (opt->b09 == 1)
             *y = (u_char)~*y;
         return;
 
     case 6:
+        if (reipan_config.finder_dpad_mode == REIPAN_FINDER_DPAD_WALK &&
+            UnitFinderDpadStick(x, y))
+            return;
         if (opt->b13 != 0)
         {
             *x = PadGetAnalogRaw(2, 0);
@@ -283,51 +286,16 @@ void GetStickRaw(u_char mode, u_char *x, u_char *y)
     }
 }
 
-// The stick option b13 picks entered 8-way direction dir this frame.
-static int UnitStickTrg(const OPTION_DAT *opt, u_char dir)
-{
-    int axis = opt->b13 != 0 ? 1 : 0;
-
-    if (PadGetStickByte(axis, 0, 0) != dir)
-        return 0;
-    return PadGetStickWord(axis, 0, 0) == 1;
-}
-
 // FF3 0x0025f268
 int GetDirTrg(u_char dir)
 {
-    OPTION_DAT *opt = &GetOptionWrk()->now;
-    u_short     mask;
-
-    // PC: the mouse wheel changes film too (0 previous, 1 next).
-    if ((dir == 0 || dir == 1) && ReiPan_MouseActionFilmTrg(dir))
-        return 1;
-    if (dir < 2 && reipan_config.finder_dpad_film != 0)
-        return CheckPadTrgPlaySe(dir == 0 ? 0x1000 : 0x4000, -1, 0);
-
-    switch (dir)
-    {
-    case 0:
-        if (opt->b12 != 0)
-            return UnitStickTrg(opt, 6);
-        mask = 0x8000;                      // d-pad left
-        break;
-
-    case 1:
-        if (opt->b12 != 0)
-            return UnitStickTrg(opt, 2);
-        mask = 0x2000;                      // d-pad right
-        break;
-
-    case 3:
-        if (PadGetStickByte(0, 0, 0) != 4)
-            return 0;
-        return PadGetStickWord(0, 0, 0) == 1;
-
-    default:
-        return 0;
+    if (dir < 2) {
+        if (ReiPan_MouseActionFilmTrg(dir))
+            return 1;
+        return reipan_config.finder_dpad_mode == REIPAN_FINDER_DPAD_FILM &&
+               CheckPadTrgPlaySe(dir == 0 ? 0x1000 : 0x4000, -1, 0);
     }
-    return CheckPadTrgPlaySe(mask, -1, 0);
+    return dir == 3 && PadGetStickByte(0, 0, 0) == 4 && PadGetStickWord(0, 0, 0) == 1;
 }
 
 // FF3 0x0025f410. Only the x / z words of v reach GetTrgtRotY.

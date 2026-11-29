@@ -1242,37 +1242,22 @@ Page ControlsPage()
         [] { return GameOptions().b11 != 0 ? 1 : 0; },
         [](int value) { GameOptions().b11 = (u_char)value; }));
     rows.push_back(Choice(
-        "Change film",
-        Fixed("D-pad layouts leave both sticks available for aiming and movement. "
-              "With the film stick layout, the D-pad aims."),
-        {"D-pad up/down", "D-pad left/right", "Aiming stick left/right"},
-        [] { return reipan_config.finder_dpad_film ? 0 : 1 + (GameOptions().b12 != 0); },
-        [](int value) {
-            reipan_config.finder_dpad_film = value == 0;
-            if (value != 0)
-                GameOptions().b12 = value == 2;
-        }));
+        "Viewfinder D-pad",
+        Fixed("The mouse wheel changes film in all layouts. In Walk mode, stop moving to shoot."),
+        {"D-pad aims", "D-pad walks", "D-pad up/down changes film"},
+        [] { return reipan_config.finder_dpad_mode; },
+        [](int value) { reipan_config.finder_dpad_mode = value; }));
     rows.push_back(Choice(
         "Point of view", Fixed("Which way up and down turn the Camera Obscura."),
         {"Normal", "Reverse"}, [] { return GameOptions().b09 != 0 ? 1 : 0; },
         [](int value) { GameOptions().b09 = (u_char)value; }));
     rows.push_back(Choice(
         "Analog stick",
-        [] {
-            return reipan_config.finder_dpad_film == 0 && GameOptions().b12 != 0
-                       ? "The D-pad aims. Choose which stick changes film and which moves."
-                       : "With the Camera Obscura raised: which stick aims it and which "
-                         "walks. Without it, the left stick always walks.";
-        },
+        Fixed("With the Camera Obscura raised: which stick aims it and which walks. "
+              "Without it, the left stick always walks."),
         {"Left aims, right walks", "Right aims, left walks"},
         [] { return GameOptions().b13 != 0 ? 1 : 0; },
         [](int value) { GameOptions().b13 = (u_char)value; }));
-    rows.back().name_of = [](int index) {
-        if (reipan_config.finder_dpad_film == 0 && GameOptions().b12 != 0)
-            return index == 0 ? "Left changes film, right walks"
-                              : "Right changes film, left walks";
-        return index == 0 ? "Left aims, right walks" : "Right aims, left walks";
-    };
     rows.push_back(Choice(
         "Button layout", ButtonLayoutHelp, {"Type A", "Type B", "Type C"},
         [] { return std::clamp((int)GameOptions().pad_cfg, 0, 2); },
@@ -1438,7 +1423,7 @@ Page ControlsPage()
         GameOptions().pad_cfg = defaults.now.pad_cfg;
 
         const auto &config = *ReiPan_ConfigGetDefaults();
-        reipan_config.finder_dpad_film = config.finder_dpad_film;
+        reipan_config.finder_dpad_mode = config.finder_dpad_mode;
         EditMouse([&config](ReiPan_GameMouseSettings &s) {
             s.look = config.mouse.look;
             s.sensitivity = config.mouse.sensitivity;

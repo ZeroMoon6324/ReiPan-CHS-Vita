@@ -194,7 +194,7 @@ static constexpr ReiPan_Config kDefaultConfig = {
     /* Up on a first run, so the settings are there to be found. */
     /* .overlay_menu_bar = */ 1,
 #endif
-    /* .finder_dpad_film = */ 1,
+    /* .finder_dpad_mode = */ REIPAN_FINDER_DPAD_AIM,
 };
 
 ReiPan_Config reipan_config = kDefaultConfig;
@@ -1169,8 +1169,8 @@ std::string InputSourceText(const ReiPan_InputSource &src)
 std::string BuildInputSection()
 {
     std::string out =
-        "[input]\nfinder_dpad_film = " +
-        std::to_string(reipan_config.finder_dpad_film != 0) + "\n"
+        "[input]\nfinder_dpad_mode = " +
+        std::to_string(reipan_config.finder_dpad_mode) + "\n"
 #ifdef REIPAN_SLPS_25544_CHS
         "keyboard_layout_version = 1\n"
 #endif
@@ -1512,7 +1512,10 @@ static void ConfigLoadOnce(void)
     ReadFloat("rumble", "trigger_strength", &rumble->trigger_strength);
     ReadInt("rumble", "camera", &rumble->camera);
 
-    ReadInt("input", "finder_dpad_film", &reipan_config.finder_dpad_film);
+    ReadInt("input", "finder_dpad_mode", &reipan_config.finder_dpad_mode);
+    if (reipan_config.finder_dpad_mode < REIPAN_FINDER_DPAD_AIM ||
+        reipan_config.finder_dpad_mode > REIPAN_FINDER_DPAD_FILM)
+        reipan_config.finder_dpad_mode = REIPAN_FINDER_DPAD_AIM;
     LoadInputBindings();
     ReadTitle(&reipan_config.title, true);
 
@@ -2191,7 +2194,7 @@ int ReiPan_ConfigRestorePortDefaults(void)
     reipan_config.mouse = kDefaultConfig.mouse;
     reipan_config.gyro = kDefaultConfig.gyro;
     reipan_config.rumble = kDefaultConfig.rumble;
-    reipan_config.finder_dpad_film = kDefaultConfig.finder_dpad_film;
+    reipan_config.finder_dpad_mode = kDefaultConfig.finder_dpad_mode;
     ReiPan_ConfigApply();
     return ReiPan_ConfigCaptureAndSave();
 }
