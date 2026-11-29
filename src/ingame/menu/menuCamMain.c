@@ -11,6 +11,7 @@
 #include "ingame/menu/menuCamBasic.h"   // CmenuCamBasic
 #include "ingame/menu/menuCamStLens.h"  // CmenuCamStLens
 #include "ingame/menu/menuCamStat.h"    // CmenuCamStat
+#include "ingame/photo/fndr_parts.h"    // LENS_WRK::GetHaveNum
 #include "system/b2d/B2dBase.h"         // CB2dBase, B2dBase*
 #include "system/b2d/BpCtl.h"           // BpSetDrawGsRegs, B2dDrawSpriteDirect
 #include "system/os/system.h"           // GetSysWrk, SYS_WRK::GetLanguage
@@ -23,6 +24,7 @@
 #define MENU_CAM_HUD_A2             0x16    // HUD_LAYOUT.a2 (a B2dCtlSetPos argument)
 #define MENU_CAM_FADE_LABEL         6   // capCtl::Show
 #define MENU_CAM_ALPHA              0x80
+#define MENU_CAM_CURRENT_PLAYER     0xff
 
 // sdata 0x36b6f0 (gp-0x7e00): the menu the constructor made.
 static CmenuCamMain *menu_cam_main;
@@ -305,17 +307,18 @@ void CmenuCamMain::UpdateHud()
 
 int CmenuCamMain::Run()
 {
-    // PC: the mouse. The three tabs along the top of every page: the pages step
-    // round them with L2 / R2.
+    // Use the page's L2/R2 handlers so submenus keep control until they close.
+    if (next == -1 && seq->GetFunc() == MenuCamMainStepRun)
     {
         static const ReiPan_MenuBox tabs[MENU_CAM_PAGE_NUM] =
         {
             { 0.0f, 58.0f, 169.0f, 40.0f }, { 169.0f, 58.0f, 158.0f, 40.0f }, { 327.0f, 58.0f, 157.0f, 40.0f },
         };
 
+        const bool has_lens = MenuCamGetLensWrk()->GetHaveNum(MENU_CAM_CURRENT_PLAYER) != 0;
         for (int i = 0; i < MENU_CAM_PAGE_NUM; i++)
         {
-            if (i != cur)
+            if (i != cur && (i != MENU_CAM_PAGE_STLENS || has_lens))
                 MenuMouseTab(0, (i - cur + MENU_CAM_PAGE_NUM) % MENU_CAM_PAGE_NUM == 1 ? 1 : -1, &tabs[i],
                              REIPAN_MENU_L2, REIPAN_MENU_R2);
         }
