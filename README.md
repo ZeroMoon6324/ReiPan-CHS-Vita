@@ -78,7 +78,7 @@ Windows 默认使用 Direct3D 12。可以在图形设置中选择图形后端，
 
 ## 字体与界面
 
-游戏内的简体中文显示依赖扑家汉化组 ISO 中的字库与汉化资源。Port 界面使用的字体随程序资源提供。
+游戏内的简体中文显示依赖非高汉化团 ISO 中的字库与汉化资源。Port 界面使用的字体随程序资源提供。
 
 原版磁带使用光盘自带的字幕。简中版为部分预渲染影片、实时剧情和游戏内语音补充了字幕，使用光盘字库和游戏字幕开关。
 
@@ -86,7 +86,7 @@ Windows 默认使用 Direct3D 12。可以在图形设置中选择图形后端，
 
 ## 致谢
 
-感谢 Mikompilation 及 [ReiPan](https://github.com/Mikompilation/ReiPan) 的所有贡献者，为《零～刺青之声～ / Fatal Frame III: The Tormented》的 PC 原生移植提供基础。感谢扑家汉化组的汉化工作。
+感谢 Mikompilation 及 [ReiPan](https://github.com/Mikompilation/ReiPan) 的所有贡献者，为《零～刺青之声～ / Fatal Frame III: The Tormented》的 PC 原生移植提供基础。感谢非高汉化团的汉化工作。
 
 ## 版权与许可
 
@@ -96,4 +96,4 @@ Windows 默认使用 Direct3D 12。可以在图形设置中选择图形后端，
 
 本项目为社区移植与简体中文适配项目，开源移植及适配代码采用 [GNU Affero General Public License v3.0](LICENSE) 许可。
 
-扑家汉化组制作的汉化文本与相关汉化资源保留原团队署名，相关权利归各自权利人所有。运行所需的 ISO 与光盘数据请自行准备。
+非高汉化团制作的汉化文本与相关汉化资源保留原团队署名，相关权利归各自权利人所有。运行所需的 ISO 与光盘数据请自行准备。
