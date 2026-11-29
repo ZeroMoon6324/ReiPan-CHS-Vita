@@ -128,6 +128,7 @@ void AlbumViewSetFadeLayer(int phase);  // FF3 0x0012d940: the fade layer's labe
 #include "reipan/io/reipan_menu_mouse.h"
 #define ALBUM_VIEW_MOUSE_ROW_DY 37.0f   // the row cursors' step
 int AlbumViewMouseCell(s_char side, int cell, ReiPan_MenuBox *box);
+int AlbumViewMouseCoverBox(s_char side, int right, ReiPan_MenuBox *box);
 int AlbumViewMouseMenuBox(ReiPan_MenuBox *box);
 int AlbumViewMouseSortBox(ReiPan_MenuBox *box);
 int AlbumViewMouseConfBox(int pos, ReiPan_MenuBox *box);

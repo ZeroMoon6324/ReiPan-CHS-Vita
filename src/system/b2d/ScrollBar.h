@@ -66,10 +66,15 @@ public:
 
     void Draw(short cursor_row, short first_row);       // FF3 0x00136720
     void SetOrigin(int file, int id);                   // FF3 0x001367d0: track origin relative to item id
+    bool MouseTop(int handle, short &top);
 
     /* 0x10 */ B2D_ITEM *piece[3];          // knob top, middle (stretched), bottom
     /* 0x1c */ int       x;                 // track origin (the frame item's x / y)
     /* 0x20 */ int       y;
+
+private:
+    bool  mouse_dragging = false;
+    float mouse_grab = 0.0f;
 };
 static_assert(offsetof(B2d_ScrollBar3, piece) >= offsetof(ScrollBar, length) + sizeof(int), "B2d_ScrollBar3.piece follows ScrollBar (EE 0x10)");
 static_assert(offsetof(B2d_ScrollBar3, x) == offsetof(B2d_ScrollBar3, piece) + 3 * sizeof(B2D_ITEM *), "B2d_ScrollBar3.x (EE 0x1c)");

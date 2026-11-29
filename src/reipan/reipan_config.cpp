@@ -2174,6 +2174,11 @@ void ReiPan_ConfigApply(void)
     ReiPan_HapticsSetSettings(&hs);
 }
 
+const ReiPan_Config *ReiPan_ConfigGetDefaults(void)
+{
+    return &kDefaultConfig;
+}
+
 int ReiPan_ConfigRestorePortDefaults(void)
 {
     ReiPan_ConfigCapture();

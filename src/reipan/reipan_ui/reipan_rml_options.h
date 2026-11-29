@@ -37,6 +37,7 @@ extern "C" {
 int  ReiPan_RmlOptionsOpen(int from);
 void ReiPan_RmlOptionsClose(void);
 int  ReiPan_RmlOptionsIsOpen(void);
+int  ReiPan_RmlOptionsDisplayPreviewActive(void);
 
 #ifdef __cplusplus
 }

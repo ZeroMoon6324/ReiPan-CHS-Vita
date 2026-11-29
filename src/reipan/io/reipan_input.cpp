@@ -795,6 +795,16 @@ void ReiPan_InputClearKeyboard(void)
     memset(s_stick_ramp, 0, sizeof(s_stick_ramp));
 }
 
+int ReiPan_InputAnyKeyPressed(void)
+{
+    for (bool pressed : s_key_sample)
+    {
+        if (pressed)
+            return 1;
+    }
+    return 0;
+}
+
 int ReiPan_InputGetGamepadCount(void)
 {
     int             count = 0;

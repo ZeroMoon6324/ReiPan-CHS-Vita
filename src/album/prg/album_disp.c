@@ -309,6 +309,13 @@ void AlbumDstCsrInit(void)
 
 int AlbumDstCsrUpdate(void)
 {
+    for (int cell = 0; cell < 16; ++cell)
+    {
+        ReiPan_MenuBox box;
+        if (AlbumViewMouseCell(album_dst_side, cell, &box))
+            MenuMouseCsr(ALBUM_DST_CSR, cell, &box);
+    }
+
     MenuCsrUpdate(ALBUM_DST_CSR, 0);
     if (!MenuCsrIsMovedSe(ALBUM_DST_CSR, ALBUM_CSR_SE))
         return 0;

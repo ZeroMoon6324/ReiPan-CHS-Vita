@@ -292,6 +292,19 @@ int AlbumEditCoverPad(int shoulder)
     if (AlbumInfoIsCamera(album_edit_side))
         return 0;
 
+    ReiPan_MenuMouseBegin(0, nullptr);
+    for (int right = 0; right < 2; ++right)
+    {
+        ReiPan_MenuBox box;
+        if (AlbumViewMouseCoverBox(album_edit_side, right, &box))
+        {
+            box = MenuMouseBoxGrow(box, 5.0f, 5.0f);
+            const int button = shoulder != 0 ? (right ? REIPAN_MENU_R1 : REIPAN_MENU_L1)
+                                            : (right ? REIPAN_MENU_RIGHT : REIPAN_MENU_LEFT);
+            ReiPan_MenuMouseButton(box.x, box.y, box.w, box.h, button);
+        }
+    }
+
     kind = AlbumInfoGetKind(album_edit_side);
     if (CheckPadTrgPlaySe(shoulder != 0 ? 0x0004 : 0x8000, ALBUM_SE_MOVE, 0))     // L1 / left
     {

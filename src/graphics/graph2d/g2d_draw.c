@@ -158,7 +158,8 @@ static void G2dSendSprPacket(u_long tex0, u_int col, u_long prim, const u_int *u
 // renderer's default clamp.
 static void G2dHostSprite(const float *x2, const float *y2, const u_int *uu, const u_int *vv,
                           u_long tex0, u_long tex1, u_long clamp, int use_clamp, u_long prim,
-                          u_int z, u_char r, u_char g, u_char b, u_char a)
+                          u_int z, u_char r, u_char g, u_char b, u_char a,
+                          ReiPan_QuadFrame frame = REIPAN_QUAD_SCENE)
 {
     float xy[8];
     float uv[8];
@@ -191,10 +192,11 @@ static void G2dHostSprite(const float *x2, const float *y2, const u_int *uu, con
         }
         ReiPan_RendererDrawSolidQuad(xy, rgba);
     }
-    else if (use_clamp)
+    else if (use_clamp || frame != REIPAN_QUAD_SCENE)
     {
         ReiPan_RendererDrawTexturedQuadClamp((const sceGsTex0 *)&tex0, (const sceGsTex1 *)&tex1,
-                                             xy, uv, clamp, r, g, b, a);
+                                             xy, uv, use_clamp ? clamp : G2D_CLAMP,
+                                             r, g, b, a, frame);
     }
     else
     {
@@ -271,7 +273,7 @@ void CopySprDToSpr(DISP_SPRT *s, const SPRT_DAT *d)
 // callcheck: SetGsRegsCached, StartDmaDirectTrans, EndDmaDirectTrans (in
 // G2dSetSprRegs / G2dSendSprPacket, which FF3 inlines).
 
-void DispSprD(DISP_SPRT *s)
+static void DrawSprite(DISP_SPRT *s, ReiPan_QuadFrame frame)
 {
     u_int  matt  = s->att;
     u_int  mu    = s->u;
@@ -386,9 +388,19 @@ void DispSprD(DISP_SPRT *s)
     G2dSetSprRegs(s->alphar, mtex1, G2D_CLAMP, s->test, s->zbuf, s->texa);
 
     // PC: the renderer draws it; the packet below is FF3's, unread.
-    G2dHostSprite(x2, y2, uu, vv, mtex0, mtex1, 0, 0, mgftg, mz, mr, mg, mb, ma);
+    G2dHostSprite(x2, y2, uu, vv, mtex0, mtex1, 0, 0, mgftg, mz, mr, mg, mb, ma, frame);
 
     G2dSendSprPacket(mtex0, s->col, mgftg, uu, vv, xx, yy, mz, mr, mg, mb, ma);
+}
+
+void DispSprD(DISP_SPRT *s)
+{
+    DrawSprite(s, REIPAN_QUAD_SCENE);
+}
+
+void DispSprDBackdrop(DISP_SPRT *s)
+{
+    DrawSprite(s, REIPAN_QUAD_BACKDROP);
 }
 
 // Fold a SPRT_DAT2 (float UV corners, float size) into a DISP_SPRT2: UVs

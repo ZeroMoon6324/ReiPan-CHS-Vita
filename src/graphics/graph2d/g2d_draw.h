@@ -82,6 +82,7 @@ extern SPRT_DAT lang_effdat[36];        // data 0x351470
 
 void CopySprDToSpr(DISP_SPRT *s, const SPRT_DAT *d);       // FF3 0x001c8e40
 void DispSprD(DISP_SPRT *s);                                // FF3 0x001c8f48
+void DispSprDBackdrop(DISP_SPRT *s);                        // PC: uniformly scales a backdrop to cover the view
 
 // A sprite with explicit UV corners, ready for DispSprD2 (no pointers: keeps
 // its PS2 size).

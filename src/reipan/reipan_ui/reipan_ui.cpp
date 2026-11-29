@@ -1,4 +1,5 @@
 #include "reipan_ui.h"
+#include "reipan_rml_options.h"
 #include "reipan_rml_gamefiles.h"
 #include "reipan_ui_locale.h"
 #include "reipan_ui_saves.h"
@@ -1135,6 +1136,9 @@ void MarkSettingsDirty()
 
 void PersistSettingsIfChanged()
 {
+    if (ReiPan_RmlOptionsDisplayPreviewActive())
+        return;
+
     /* Every field is 4 bytes, so the struct has no padding and memcmp is a
      * valid comparison.  The assert is here to fail loudly if a future field
      * breaks that rather than letting the compare read indeterminate bytes. */

@@ -118,7 +118,7 @@ int TITLE_OBJ::Draw()
     ds.h   = info.height;
     ds.scw = 640.0f / (float)info.width;                        // sdata 0x371e28
     ds.sch = 448.0f / (float)info.height;                       // sdata 0x371e2c
-    DispSprD(&ds);
+    DispSprDBackdrop(&ds);
     return 0;
 }
 

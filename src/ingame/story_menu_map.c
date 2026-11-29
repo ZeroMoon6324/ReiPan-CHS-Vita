@@ -214,15 +214,20 @@ static void StoryMapMouse(const int *rect)
         {
             const float dx = last_x - mouse.x;
             const float dy = last_y - mouse.y;
+            const float scale = story_map.scale[story_map.zoom];
 
             if ((dx < 0.0f && rect[0] < story_map.cx) || (dx > 0.0f && story_map.cx < rect[2]))
             {
-                story_map.scroll_x += dx;
+                const float limit = (float)(rect[dx < 0.0f ? 0 : 2] - story_map.cx);
+                story_map.scroll_x += (dx < 0.0f ? (dx < limit ? limit : dx)
+                                                 : (limit < dx ? limit : dx)) / scale;
                 story_map.moved = 1;
             }
             if ((dy < 0.0f && rect[1] < story_map.cy) || (dy > 0.0f && story_map.cy < rect[3]))
             {
-                story_map.scroll_y += dy;
+                const float limit = (float)(rect[dy < 0.0f ? 1 : 3] - story_map.cy);
+                story_map.scroll_y += (dy < 0.0f ? (dy < limit ? limit : dy)
+                                                 : (limit < dy ? limit : dy)) / scale;
                 story_map.moved = 1;
             }
         }
@@ -326,7 +331,7 @@ static short StoryMapStepMain(void)
     if (CheckPadTrgPlaySe((u_short)pad_key[PAD_KEY_OK], -1, 0))
     {
         StoryMapSetZoom(story_map.zoom + 1);
-        return -1;
+        goto draw;
     }
     if (CheckPadRptPlaySe(0x0004, -1, 0))                               // L1: down a floor
     {
@@ -359,6 +364,7 @@ static short StoryMapStepMain(void)
 draw:
     story_map_screen.Cur()->SetPlayer(story_map.floor, story_map.cx, story_map.cy);
     story_map_screen.ArrowUpdate(story_map.moved);
+    story_map_screen.Cur()->SetScroll((int)-story_map.scroll_x, (int)-story_map.scroll_y);
     story_map_screen.Cur()->Pick(story_map.cx, story_map.cy);
     return next;
 }

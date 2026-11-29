@@ -314,6 +314,7 @@ int ReiPan_ConfigSave(void);
  * the window is fullscreen, so toggling fullscreen never overwrites the size the
  * window should return to. */
 void ReiPan_ConfigApply(void);
+const ReiPan_Config *ReiPan_ConfigGetDefaults(void);
 void ReiPan_ConfigCapture(void);
 
 /* Capture then save -- what the host UI calls after a settings change. */

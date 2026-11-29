@@ -1556,9 +1556,19 @@ int init_StartMenu_GalleryView(void)
 
 int one_StartMenu_GalleryView(void)
 {
-    // PC: the mouse. A click or the wheel turns the page.
-    if (ReiPan_MenuMouseBegin(REIPAN_MM_WHEEL_HORIZONTAL, nullptr) && ReiPan_MenuMouseClicked())
-        ReiPan_MenuMousePress(REIPAN_MENU_RIGHT);
+    ReiPan_MenuMouseBegin(REIPAN_MM_WHEEL_HORIZONTAL, nullptr);
+    const int handle = BpCtlGetHandleByFileNo(StartMenuViewFile());
+    ReiPan_MenuBox box;
+    if (ReiPan_MenuMouseItemBox(handle, 0x3fc, &box)) {       // left arrow
+        box = MenuMouseBoxGrow(box, 8.0f, 7.0f);
+        ReiPan_MenuMouseButton(box.x, box.y, box.w, box.h, REIPAN_MENU_LEFT);
+    }
+    if (ReiPan_MenuMouseItemBox(handle, 0x3e9, &box)) {       // right arrow
+        box = MenuMouseBoxGrow(box, 8.0f, 7.0f);
+        ReiPan_MenuMouseButton(box.x, box.y, box.w, box.h, REIPAN_MENU_RIGHT);
+    }
+    if (ReiPan_MenuMouseItemBox(handle, 0x3ee, &box))         // picture panel
+        ReiPan_MenuMouseButton(box.x, box.y, box.w, box.h, REIPAN_MENU_RIGHT);
     if (CheckPadRptPlaySe(0xa00c, -1, 0) != 0) {
         start_menu_gallery_page = CsrMoveUpDownSe(start_menu_gallery_page, 0, start_menu_gallery_pages,
                                                   0x2008, 0x8004, 1, SM_SE_MOVE);
@@ -1648,6 +1658,7 @@ int init_StartMenu_GalleryZero(void)
 
 int one_StartMenu_GalleryZero(void)
 {
+    ReiPan_MenuMouseBack();
     if (CheckPadTrgPlaySe((u_short)pad_key[PAD_KEY_CANCEL], SM_SE_CANCEL, 0) != 0) {
         GetGPhaseCtrl()->SetNext(0x6f, 0);
         return 1;
@@ -1987,6 +1998,15 @@ void after_StartMenu_Main(void)
 #define SM_MISSION_WIN_ITEM 0x419   // the window's / fade layer's item
 #define SM_MISSION_BGM      0xfb3
 
+static const short sm_mission_tab_item[MISSION_GROUP_NUM] =
+{
+    0x3f0, 0x3f1, 0x3f2, 0x3f3, 0x3f4, 0x418, 0x41a, 0x41b, 0x41c, 0x41d,
+};
+static const short sm_mission_tab_name[MISSION_GROUP_NUM] =
+{
+    0x406, 0x407, 0x408, 0x449, 0x44a, 0x44b, 0x44c, 0x44d, 0x44e, 0x44f,
+};
+
 static int start_menu_mission_quit;     // sbss 0x373184 (gp-0x36c): the leave prompt was answered (phase 115 then saves)
 static int start_menu_mission_back;     // sbss 0x373188 (gp-0x368): the menu opened back from a mission
 
@@ -2021,14 +2041,6 @@ static void StartMenuMissionDispList(void)
     {
         0x3f5, 0x3f6, 0x3f7, 0x3f8, 0x3f9, 0x426, 0x427, 0x446, 0x447, 0x448,
     };
-    static const short tab_item[MISSION_GROUP_NUM] =                // built on the stack
-    {
-        0x3f0, 0x3f1, 0x3f2, 0x3f3, 0x3f4, 0x418, 0x41a, 0x41b, 0x41c, 0x41d,
-    };
-    static const short tab_name[MISSION_GROUP_NUM] =                // built on the stack
-    {
-        0x406, 0x407, 0x408, 0x449, 0x44a, 0x44b, 0x44c, 0x44d, 0x44e, 0x44f,
-    };
     static const short tab_mark[MISSION_GROUP_NUM] =                // built on the stack
     {
         0x409, 0x40a, 0x40b, 0x411, 0x412, 0x413, 0x414, 0x415, 0x416, 0x417,
@@ -2061,10 +2073,10 @@ static void StartMenuMissionDispList(void)
 
     for (i = 0; i < MISSION_GROUP_NUM; i++) {
         open = MissionGroupIsOpen(i);
-        item = B2dCtlFindItem(handle, tab_item[i]);
-        name = B2dCtlFindItem(handle, tab_name[i]);
+        item = B2dCtlFindItem(handle, sm_mission_tab_item[i]);
+        name = B2dCtlFindItem(handle, sm_mission_tab_name[i]);
         mark = B2dCtlFindItem(handle, tab_mark[i]);
-        B2dSprFreezePart(handle, tab_name[i], B2D_PART_RGB, 0);
+        B2dSprFreezePart(handle, sm_mission_tab_name[i], B2D_PART_RGB, 0);
         B2dSprFreezePart(handle, tab_mark[i], B2D_PART_RGB, 0);
         if (i == MissionCsrGetGroup()) {
             B2dSprSetRgb(name, 0xff, 200, 0xa0);
@@ -2568,8 +2580,18 @@ int one_StartMenu_MissionMain(void)
     int                 next;
     int                 link;
 
-    MenuMouseCsrBar(MissionCsrGetWork(), BpCtlGetHandleByFileNo(StartMenuMissionFile()), 0x422, 0.0f,
-                    (float)SM_MISSION_ROW_DY);  // PC
+    const int handle = BpCtlGetHandleByFileNo(StartMenuMissionFile());
+    ReiPan_MenuMouseBegin(REIPAN_MM_WHEEL_VERTICAL, nullptr);
+    for (int i = 0; i < MISSION_GROUP_NUM; ++i) {
+        ReiPan_MenuBox box;
+        if (MissionGroupIsOpen(i) &&
+            (ReiPan_MenuMouseItemBox(handle, sm_mission_tab_item[i], &box) ||
+             ReiPan_MenuMouseItemBox(handle, sm_mission_tab_name[i], &box))) {
+            ReiPan_MenuMouseSeekBox(MissionCsrGetGroup(), i, &box,
+                                    REIPAN_MENU_L2, REIPAN_MENU_R2, -1);
+        }
+    }
+    MenuMouseCsrBar(MissionCsrGetWork(), handle, 0x422, 0.0f, (float)SM_MISSION_ROW_DY);
     MissionCsrUpdate();
     start_menu_sel_win->StartMsg(SM_MISSION_MSG, StartMenuMissionGetMsgNo(), 1);
     StartMenuMissionDispList();

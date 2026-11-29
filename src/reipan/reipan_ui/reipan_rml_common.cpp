@@ -173,11 +173,7 @@ void ConfirmDialog::Open(const std::string &text, const std::string &note,
     {
         text_->SetInnerRML(Escape(text));
     }
-    if (note_ != nullptr)
-    {
-        note_->SetInnerRML(Escape(note));
-        note_->SetClass("hidden", note.empty());
-    }
+    SetNote(note);
     on_yes_ = std::move(on_yes);
     on_no_ = std::move(on_no);
     Select(false);
@@ -197,6 +193,15 @@ void ConfirmDialog::Close()
 bool ConfirmDialog::IsOpen() const
 {
     return root_ != nullptr && !root_->IsClassSet("hidden");
+}
+
+void ConfirmDialog::SetNote(const std::string &note)
+{
+    if (note_ != nullptr)
+    {
+        note_->SetInnerRML(Escape(note));
+        note_->SetClass("hidden", note.empty());
+    }
 }
 
 bool ConfirmDialog::HandleKey(int key)

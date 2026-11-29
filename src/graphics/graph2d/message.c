@@ -298,12 +298,13 @@ enum SlpsPrompt : u_char
     SLPS_PROMPT_L1,
     SLPS_PROMPT_R1,
     SLPS_PROMPT_FLASH,
-    SLPS_PROMPT_SHUTTER
+    SLPS_PROMPT_SHUTTER,
+    SLPS_PROMPT_MEMO
 };
 
 static bool IsSlpsPrompt(int bank, u_char fn)
 {
-    return use_chs_font_widths && fn >= SLPS_PROMPT_SKIP && fn <= SLPS_PROMPT_SHUTTER &&
+    return use_chs_font_widths && fn >= SLPS_PROMPT_SKIP && fn <= SLPS_PROMPT_MEMO &&
            (bank == 0 || (bank == 8 && fn == SLPS_PROMPT_CANCEL));
 }
 
@@ -320,6 +321,7 @@ static ReiPan_InputPrompt GetSlpsPrompt(u_char fn)
     case SLPS_PROMPT_R1: mask = 0x08; break;
     case SLPS_PROMPT_FLASH: mask = pad_key[PAD_KEY_18]; break;
     case SLPS_PROMPT_SHUTTER: mask = pad_key[PAD_KEY_06]; break;
+    case SLPS_PROMPT_MEMO: mask = pad_key[PAD_KEY_MEMO]; break;
     default: mask = 0; break;
     }
 
@@ -1440,7 +1442,7 @@ u_char GetFontSize(u_char bank, u_char fn)
             return 0;
         if (fn == SLPS_PROMPT_CANCEL)
             return chs_font_widths[8][0x28];
-        if (fn == SLPS_PROMPT_L1)
+        if (fn == SLPS_PROMPT_L1 || fn == SLPS_PROMPT_MEMO)
             return chs_font_widths[0][0x0c] + chs_font_widths[0][0x40];
         if (fn == SLPS_PROMPT_R1)
             return chs_font_widths[0][0x12] + chs_font_widths[0][0x40];
@@ -1485,6 +1487,7 @@ static void ApplySlpsButtonPrompts(int group, int id, u_char *message, unsigned 
         {0x59, 0x35,  92, 0x28, SLPS_PROMPT_CANCEL, 0},
         {0x59, 0x35, 121, 0x0c, SLPS_PROMPT_L1, 0x40},
         {0x59, 0x35, 125, 0x12, SLPS_PROMPT_R1, 0x40},
+        {0x63, 0x02, 139, 0x0c, SLPS_PROMPT_MEMO, 0x40},
     };
 
     for (const auto &change : changes)

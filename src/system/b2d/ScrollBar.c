@@ -9,6 +9,9 @@
  * ======================================================================== */
 #include "system/b2d/ScrollBar.h"
 
+#include <algorithm>
+
+#include "reipan/io/reipan_menu_mouse.h"
 #include "system/b2d/B2dSpr.h"          // B2dSprFreezePart(ByName), B2dSprSet*
 #include "system/b2d/BpCtl.h"           // BpCtlGetHandleByFileNo
 
@@ -225,6 +228,36 @@ void B2d_ScrollBar3::Draw(short cursor_row, short first_row)
     len    = GetKnobLen();
     bright = IsScrollable();
     B2dScrollBarDrawKnob3(x, y + off, len, piece, bright);
+}
+
+bool B2d_ScrollBar3::MouseTop(int handle, short &top)
+{
+    ReiPan_MenuMouse mouse;
+    ReiPan_MenuBox knob;
+    if (rows <= page || length <= 0 || piece[0] == nullptr ||
+        !ReiPan_MenuMouseBegin(REIPAN_MM_WHEEL_VERTICAL, &mouse) ||
+        !ReiPan_MenuMouseItemBox(handle, piece[0]->id, &knob))
+    {
+        mouse_dragging = false;
+        return false;
+    }
+
+    const float track_y = knob.y - GetKnobPos();
+    const int knob_height = GetKnobLen();
+    if (!mouse.left_held || mouse.left)
+        mouse_dragging = false;
+    if (ReiPan_MenuMouseClick(knob.x - 4.0f, track_y, knob.w + 8.0f, (float)length))
+    {
+        const float offset = mouse.y - knob.y;
+        mouse_grab = offset >= 0.0f && offset < knob_height ? offset : knob_height * 0.5f;
+        mouse_dragging = true;
+    }
+    if (!mouse_dragging)
+        return false;
+
+    const float offset = (mouse.y - mouse_grab - track_y) * rows / length;
+    top = (short)std::clamp((int)(offset + 0.5f), 0, rows - page);
+    return true;
 }
 
 // Top piece at x, y, the middle stretched to fill, the bottom after it.

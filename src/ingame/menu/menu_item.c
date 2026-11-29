@@ -771,6 +771,17 @@ static void ItemMenuCsrRelease(int tab)
 static int ItemMenuCsrUpdate(int tab)
 {
     MENU_CSR_WRK *wrk = &item_menu_csr[tab];
+    short top;
+
+    if (item_menu_bar != nullptr && item_menu_bar->MouseTop(ItemMenuHandle(), top))
+    {
+        if (top != MenuCsrObjGetTopY(wrk))
+        {
+            const short row = MenuCsrObjGetViewPosY(wrk);
+            MenuCsrObjSetPos(wrk, (short)(top + row), 0, row, -1, -1);
+        }
+        return 1;
+    }
 
     MenuMouseCsrGrid(wrk, item_menu_csl, ItemMenuHandle());     // PC
     MenuCsrObjUpdate(wrk, 0);

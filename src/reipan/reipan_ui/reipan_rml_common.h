@@ -71,6 +71,7 @@ public:
     void Open(const std::string &text, const std::string &note,
               std::function<void()> on_yes, std::function<void()> on_no = nullptr);
     void Close();
+    void SetNote(const std::string &note);
     bool IsOpen() const;
 
     /* A key from the screen's own handler: true when the window took it,

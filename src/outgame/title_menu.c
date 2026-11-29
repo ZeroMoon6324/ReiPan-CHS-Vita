@@ -25,6 +25,7 @@
 
 #include "common/cmn_fade_layer.h"          // GetCmnFadeLayer, CmnFadeLayer*
 #include "graphics/graph2d/g2d_debug.h"     // DispSqrRect
+#include "graphics/graph2d/message.h"
 #include "graphics/motion/anicode.h"        // B2D_HOOK_REC, B2dSetHookList, SetDefaultGsDrawState
 #include "ingame/event/prg/ev_main.h"       // EventSetMode
 #include "ingame/ingame_wrk.h"              // title_start_flg, PlayTimeSetStop, IngameSetOutgame, TitleMenuIsItemOpen
@@ -34,11 +35,13 @@
 #include "outgame/title_obj.h"             // TITLE_OBJ
 #include "outgame/title_room.h"            // PC: the room backdrop (TitleRoom*)
 #include "reipan/reipan_ui/reipan_rml_options.h"  // PC: the RmlUi options screen
+#include "reipan/io/reipan_input.h"
 #include "ingame/sound/snd_ctrl.h"
 #include "main/gphase.h"
 #include "main/gphase_tree.h"               // GPHASE_TREE::Reset
 #include "album/prg/album.h"                 // AlbumSetIngame
 #include "system/b2d/B2dCtl.h"              // B2dCtlSetAlpha
+#include "system/b2d/B2dSpr.h"              // B2dSprGetPartData
 #include "system/b2d/BpCtl.h"
 #include "system/eeiop/cd_file_dat.h"       // TITLE_PHF, TITLEBG_PHF, OUTGAME_BG_PSS, ...
 #include "system/os/system.h"               // GetSysWrk, SYS_WRK::GetLanguage, GetPALMode
@@ -56,6 +59,8 @@ enum
     TITLE_CSR_MENU = 0x11,              // title menu: new game, load game, album, option
     TITLE_CSR_DIFF = 0x33,              // difficulty: easy, normal, hard, nightmare
 };
+
+static constexpr int title_diff_mouse_item = 0x5000;
 
 static const char *const title_menu_sprites[] = { "R newgame", "R loadgame", "R albm", "R opt" };
 static constexpr int title_menu_count = sizeof(title_menu_sprites) / sizeof(title_menu_sprites[0]);
@@ -150,6 +155,28 @@ static int TitleObjDrawCallback(const B2D_HOOK_ARGS *args)
     return 0;
 }
 
+#ifdef REIPAN_SLPS_25544_CHS
+static int TitleAnyKeyDraw(const B2D_HOOK_ARGS *args)
+{
+    const int alpha = static_cast<int>(args->stack[1]);
+    if (alpha <= 0)
+        return 0;
+    // 按任意键继续, using the original Chinese font cells.
+    static u_char text[] = {0xf3, 0xa7, 0xf3, 0x65, 0xf2, 0x24, 0xf3, 0xae,
+                            0xf3, 0x85, 0xf2, 0x61, 0xff};
+    const int width = static_cast<int>((args->a3 * args->t3 + 0x200) / 0x400);
+    const int height = static_cast<int>((args->t0 * args->stack[0] + 0x200) / 0x400);
+    const int x = static_cast<int>(args->t1) + (width - MsgGetLineWidth(text, nullptr)) / 2;
+    const int y = static_cast<int>(args->t2) + (height - 24) / 2;
+    DISP_STR disp;
+    MsgDispStrInit(&disp, text, x, y, 0x2d, alpha, 0x20, 0, 0);
+    MsgSetColorRGB(&disp, 0xce, 0xdc, 0xe3);
+    PrintMsgZ(&disp, 1);
+    SetDefaultGsDrawState();
+    return 0;
+}
+#endif
+
 // FF3 0x0025d138 (the record list is built on the stack)
 // callcheck: GetLanguage, GetSysWrk, BpCtlGetHandleByFileNo (TitleLayoutHandle)
 void TitleSetLayoutCallbacks(void)
@@ -157,6 +184,9 @@ void TitleSetLayoutCallbacks(void)
     const B2D_HOOK_REC hooks[] =
     {
         { TitleObjDrawCallback, 0,  0, "movie" },
+#ifdef REIPAN_SLPS_25544_CHS
+        { TitleAnyKeyDraw,      0,  0, "R start" },
+#endif
         { nullptr,             -1, -1, nullptr },
     };
 
@@ -339,6 +369,13 @@ static int TitleMenuDrawCallback(const B2D_HOOK_ARGS *args)
                             alpha * (glow * 0.3f + 0.7f));         /* sdata 0x372744, 0x372748 */
             TitleDrawSprite(handle, "R arw", x, y, rgb,
                             alpha * (glow * 0.5f + 0.5f));         /* sdata 0x372740 */
+            // The names are drawn by this hook, separately from the original layout item.
+            if (B2D_ITEM *name = B2dCtlFindItemByName(handle, names[item]))
+            {
+                const float height = (float)B2dSprGetPartData(name, B2D_PART_H) + 12.0f;
+                ReiPan_MenuMouseNoteItem(handle, title_diff_mouse_item + item, -1, names[item],
+                    (float)x - 5.0f, (float)y - 6.0f, 150.0f, height, (int)(alpha * 128.0f));
+            }
         }
     }
     SetDefaultGsDrawState();
@@ -531,9 +568,10 @@ int one_Title_Top(void)
     // (outgame/title_room.c; the movie player borrows the room's memory).
     if (TitleRoomHoldsAttract())
         title_top_cnt = 0;
-    ReiPan_MenuMouseConfirm();          // PC: a click is "press START"
-    if (CheckPadTrgPlaySe((u_short)(pad_key[PAD_KEY_OK] | 0x800), TITLE_SE_OK, 0))
+    ReiPan_MenuMouseConfirm();
+    if (CheckPadTrgPlaySe(0xffff, -1, 0) || ReiPan_InputAnyKeyPressed())
     {
+        SndSePlay(TITLE_SE_OK, 100, 0x1000, 0, nullptr, 0);
         GetGPhaseCtrl()->SetNext(17, 0);  // Title_Menu
         return 1;
     }
@@ -788,7 +826,10 @@ int end_Title_NewGame(void)
 // callcheck: GetLanguage, GetSysWrk, BpCtlGetHandleByFileNo (TitleLayoutHandle)
 int one_Title_NewGame(void)
 {
-    TitleMenuMouse("arw_diffuculty");   // PC
+    ReiPan_MenuMouseBegin(REIPAN_MM_WHEEL_HORIZONTAL, nullptr);
+    const int handle = TitleLayoutHandle();
+    for (int item = 0; item < 4; ++item)
+        MenuMouseCsrId(TITLE_CSR_DIFF, item, handle, title_diff_mouse_item + item);
     MenuCsrUpdate(TITLE_CSR_DIFF, 0);
     if (MenuCsrIsMovedSe(TITLE_CSR_DIFF, TITLE_SE_MOVE))
         return 1;

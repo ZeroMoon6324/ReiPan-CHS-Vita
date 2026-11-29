@@ -80,7 +80,7 @@ static ReiPan_QuadFrame BpHostQuadFrame(const float *xy)
         (strcmp(item->name, "R title_bg") != 0 &&
          strcmp(item->name, "R ttlbgL") != 0 &&
          strcmp(item->name, "R ttlbgR") != 0))
-        return REIPAN_QUAD_SCENE;
+        return REIPAN_QUAD_NATIVE_CLIP;
 
     float left = xy[0];
     float right = xy[0];
@@ -89,7 +89,13 @@ static ReiPan_QuadFrame BpHostQuadFrame(const float *xy)
         if (xy[i] < left) left = xy[i];
         if (xy[i] > right) right = xy[i];
     }
-    return left + right < 640.0f ? REIPAN_QUAD_LEFT : REIPAN_QUAD_RIGHT;
+    // Keep multi-piece ornaments on their original side. Only art belonging
+    // to an outer region of the native layout can move outside its crop.
+    if (left < 192.0f && right <= 320.0f)
+        return REIPAN_QUAD_LEFT;
+    if (left >= 320.0f && right > 448.0f)
+        return REIPAN_QUAD_RIGHT;
+    return REIPAN_QUAD_NATIVE_CLIP;
 }
 
 static void BpHostTexQuad(const float *xy, const float *uv, u_int z, u_int rgb, int alpha)

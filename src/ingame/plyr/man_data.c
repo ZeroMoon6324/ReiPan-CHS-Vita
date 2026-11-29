@@ -16,6 +16,7 @@
 
 #include "common/cmn_fade_layer.h"      // GetCmnFadeLayer, capCtl::Draw
 #include "graphics/graph2d/g2d_draw.h"  // StartDmaDirectTrans, EndDmaDirectTrans
+#include "graphics/graph2d/font.h"      // FontTexSendVram
 #include "graphics/gs_reg.h"            // SetGsRegCached
 #include "graphics/motion/anicode.h"    // B2dSetHookList
 #include "ingame/map/MapRec.h"          // CMapRec, MapRecGet
@@ -361,6 +362,10 @@ void CMapScreen::Draw(int x, int y, int bg)
     // FF3 copies the hook list to the stack and passes the copy.
     B2dSetHookList(menu, map_screen_menu_hooks);
     BpCtlDrawOne(menu);
+#ifdef REIPAN_SLPS_25544_CHS
+    // The room preview shares GS pages with the Chinese font pack.
+    FontTexSendVram();
+#endif
     GetCmnFadeLayer()->Draw();
     BpCtlDrawEnd();
     map_screen_drawn = nullptr;

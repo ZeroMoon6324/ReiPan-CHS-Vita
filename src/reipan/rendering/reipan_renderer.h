@@ -212,6 +212,7 @@ void ReiPan_RendererToggleFullscreen(void);
  * report the desktop size whenever settings are saved from borderless mode, and
  * the window would never come back to its old shape. */
 void ReiPan_RendererGetWindowedSize(int *width, int *height);
+bool ReiPan_RendererSetWindowedSize(int width, int height);
 
 /* Display aspect ratio, decoupled from the window.
  *
@@ -826,6 +827,7 @@ void ReiPan_RendererDrawTexturedQuad(const sceGsTex0 *tex0,
 enum ReiPan_QuadFrame
 {
     REIPAN_QUAD_SCENE,
+    REIPAN_QUAD_NATIVE_CLIP,
     REIPAN_QUAD_BACKDROP,
     REIPAN_QUAD_LEFT,
     REIPAN_QUAD_RIGHT,

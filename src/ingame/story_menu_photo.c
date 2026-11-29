@@ -867,6 +867,17 @@ static int DocCsrUpdate(int tab, bool &clicked)
     const short top = DocCsrGetTopY(tab);
     const short num = DocListGetNum(tab);
     ReiPan_MenuBox left_edge, right_edge;
+    short dragged_top;
+
+    if (doc_bar != nullptr && doc_bar->MouseTop(handle, dragged_top))
+    {
+        if (dragged_top != top)
+        {
+            const short row = MenuCsrObjGetViewPosY(wrk);
+            MenuCsrObjSetPos(wrk, (short)(dragged_top + row), 0, row, -1, -1);
+        }
+        return 1;
+    }
 
     ReiPan_MenuMouseBegin(0, nullptr);
     // The row dividers stay put while the selected cursor sprite moves.

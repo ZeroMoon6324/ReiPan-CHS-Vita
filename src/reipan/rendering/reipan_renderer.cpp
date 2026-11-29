@@ -10714,11 +10714,25 @@ float QuadZoom(ReiPan_QuadFrame frame)
 bool BuildScissorRect(const DrawCommand &draw, int target_width,
                       int target_height, SDL_Rect *out)
 {
-    const GsScissor &scissor = draw.scissor;
+    GsScissor scissor = draw.scissor;
+    const bool clip_to_native = draw.quad_frame == REIPAN_QUAD_NATIVE_CLIP ||
+                                draw.quad_frame == REIPAN_QUAD_LEFT ||
+                                draw.quad_frame == REIPAN_QUAD_RIGHT;
     if (scissor.x1 <= scissor.x0 || scissor.y1 <= scissor.y0 ||
         (scissor.x0 <= 0 && scissor.y0 <= 0 && scissor.x1 >= kLogicalWidth - 1 &&
          scissor.y1 >= kLogicalHeight - 1))
-        return false;
+    {
+        if (!clip_to_native)
+            return false;
+        scissor = {0, 0, kLogicalWidth - 1, kLogicalHeight - 1};
+    }
+    else if (clip_to_native)
+    {
+        scissor.x0 = std::max(0, scissor.x0);
+        scissor.y0 = std::max(0, scissor.y0);
+        scissor.x1 = std::min(kLogicalWidth - 1, scissor.x1);
+        scissor.y1 = std::min(kLogicalHeight - 1, scissor.y1);
+    }
 
     const float zoom = QuadZoom(draw.quad_frame);
     const float scale_x = draw.preserve_original_aspect ? zoom / g_view_extend_x : 1.0f;
@@ -13837,6 +13851,35 @@ void ReiPan_RendererGetWindowedSize(int *width, int *height)
     }
 }
 
+bool ReiPan_RendererSetWindowedSize(int width, int height)
+{
+    if (g_window == nullptr || width < 320 || height < 240)
+        return false;
+
+    struct Resize
+    {
+        int width;
+        int height;
+        bool applied;
+    } resize{width, height, false};
+    ReiPan_HostRunOnMainThread([](void *argument) {
+        auto &change = *static_cast<Resize *>(argument);
+        if (g_window_mode == REIPAN_WINDOW_MODE_BORDERLESS)
+        {
+            g_windowed_width = change.width;
+            g_windowed_height = change.height;
+            change.applied = true;
+        }
+        else if (SDL_SetWindowSize(g_window, change.width, change.height))
+        {
+            SDL_SyncWindow(g_window);
+            change.applied = SDL_GetWindowSize(g_window, &g_windowed_width,
+                                              &g_windowed_height);
+        }
+    }, &resize);
+    return resize.applied;
+}
+
 void ReiPan_RendererToggleFullscreen(void)
 {
     ReiPan_RendererSetWindowMode(
@@ -15354,7 +15397,7 @@ static void DrawTexturedQuadImpl(const sceGsTex0 *tex0,
     if (InImageSpaceWorkFrame())
         frame = REIPAN_QUAD_SCENE;
     float positioned[8];
-    if (frame != REIPAN_QUAD_SCENE)
+    if (frame != REIPAN_QUAD_SCENE && frame != REIPAN_QUAD_NATIVE_CLIP)
     {
         const float zoom = QuadZoom(frame);
         const float shift_x = QuadHorizontalOffset(frame);

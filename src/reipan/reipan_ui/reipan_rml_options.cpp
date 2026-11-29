@@ -18,11 +18,13 @@
 
 #include <SDL3/SDL_log.h>
 #include <SDL3/SDL_stdinc.h>
+#include <SDL3/SDL_timer.h>
 
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <functional>
+#include <iterator>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -117,6 +119,23 @@ struct Page
     int selected = -1;
 };
 
+struct DisplaySettings
+{
+    int window_mode;
+    int width;
+    int height;
+    int render_mode;
+    float render_scale;
+
+    bool operator==(const DisplaySettings &) const = default;
+};
+
+struct WindowSize
+{
+    int width;
+    int height;
+};
+
 struct RowRef
 {
     int page;
@@ -146,6 +165,10 @@ struct OptionsState
     std::string shown_help;
     std::string shown_prompts;
     ReiPanRmlCommon::ConfirmDialog confirm;
+    DisplaySettings pending_display{};
+    DisplaySettings before_preview{};
+    Uint64 preview_deadline = 0;
+    unsigned preview_seconds = 0;
 };
 
 OptionsState g_opt;
@@ -272,10 +295,13 @@ void SetGameVolume(signed char &volume, float value)
     OptionApplySound();
 }
 
-void RestoreGameDefaults()
+Row RestorePageDefaults(std::function<void()> restore)
 {
-    OptionInit(GetOptionWrk());
-    OptionApplySound();
+    return Action("Restore defaults", Fixed("Restore this page to its default settings."),
+                  "Restore", [restore = std::move(restore)] {
+        g_opt.confirm.Open(std::string(Translate("Restore this page to its default settings?")), "",
+                           restore);
+    });
 }
 
 /* What the three layouts of pad_key_cfg (system/pad/pad_ctrl.c) put on the
@@ -334,14 +360,15 @@ Page GamePage()
         [](float value) { return Printf("%.0f", (double)value + 1.0); }));
 
     rows.push_back(Heading(""));
-    rows.push_back(Action(
-        "Restore defaults",
-        Fixed("The game's own settings -- here and on the Audio and Controls "
-              "pages -- back as the game starts them. Bindings are kept."),
-        "Restore", [] {
-            g_opt.confirm.Open("Restore the game's default settings?", "",
-                               RestoreGameDefaults);
-        }));
+    rows.push_back(RestorePageDefaults([] {
+        OPTION_WRK defaults{};
+        OptionInit(&defaults);
+        GameOptions().b00 = defaults.now.b00;
+        GameOptions().vibration = defaults.now.vibration;
+        GameOptions().subtitle = defaults.now.subtitle;
+        reipan_config.renderer.hd_fonts = ReiPan_ConfigGetDefaults()->renderer.hd_fonts;
+        ReiPan_ConfigCaptureAndSave();
+    }));
     return page;
 }
 
@@ -368,6 +395,15 @@ Page AudioPage()
         (float)kVolumeSteps, 1.0f, [] { return (float)GameOptions().vol_ch1; },
         [](float value) { SetGameVolume(GameOptions().vol_ch1, value); },
         Percent(100.0f / (float)kVolumeSteps)));
+    rows.push_back(Heading(""));
+    rows.push_back(RestorePageDefaults([] {
+        OPTION_WRK defaults{};
+        OptionInit(&defaults);
+        GameOptions().mono = defaults.now.mono;
+        GameOptions().vol_ch0 = defaults.now.vol_ch0;
+        GameOptions().vol_ch1 = defaults.now.vol_ch1;
+        OptionApplySound();
+    }));
     return page;
 }
 
@@ -418,6 +454,113 @@ std::string HdrHelp()
     return text;
 }
 
+DisplaySettings CurrentDisplay()
+{
+    DisplaySettings settings{};
+    settings.window_mode = ReiPan_RendererGetWindowMode();
+    ReiPan_RendererGetWindowedSize(&settings.width, &settings.height);
+    ReiPan_RendererGetRenderResolution(&settings.render_mode, &settings.render_scale);
+    return settings;
+}
+
+bool ApplyDisplay(const DisplaySettings &settings)
+{
+    const DisplaySettings active = CurrentDisplay();
+    ReiPan_RendererSetWindowMode(settings.window_mode);
+    if (ReiPan_RendererGetWindowMode() != settings.window_mode ||
+        ((active.width != settings.width || active.height != settings.height ||
+          (active.window_mode != settings.window_mode &&
+           settings.window_mode == REIPAN_WINDOW_MODE_WINDOWED)) &&
+         !ReiPan_RendererSetWindowedSize(settings.width, settings.height)))
+        return false;
+    ReiPan_RendererSetRenderResolution(settings.render_mode, settings.render_scale);
+    return true;
+}
+
+void CancelDisplayPreview()
+{
+    if (g_opt.preview_deadline == 0)
+        return;
+    ApplyDisplay(g_opt.before_preview);
+    g_opt.pending_display = CurrentDisplay();
+    g_opt.preview_deadline = 0;
+}
+
+void PreviewDisplay(std::function<void()> on_keep = {})
+{
+    constexpr unsigned seconds = 15;
+    g_opt.before_preview = CurrentDisplay();
+    if (g_opt.pending_display == g_opt.before_preview)
+    {
+        if (on_keep)
+            on_keep();
+        return;
+    }
+    g_opt.preview_deadline = SDL_GetTicks() + seconds * 1000;
+    if (!ApplyDisplay(g_opt.pending_display))
+    {
+        CancelDisplayPreview();
+        g_opt.confirm.Open(std::string(Translate("Could not apply these display settings.")), "", nullptr);
+        return;
+    }
+    g_opt.pending_display = CurrentDisplay();
+    g_opt.preview_seconds = 0;
+    g_opt.confirm.Open(std::string(Translate("Keep these display settings?")), "",
+                       [on_keep = std::move(on_keep)] {
+                           g_opt.preview_deadline = 0;
+                           if (on_keep)
+                               on_keep();
+                           ReiPan_ConfigCaptureAndSave();
+                       }, CancelDisplayPreview);
+}
+
+void UpdateDisplayPreview()
+{
+    if (g_opt.preview_deadline == 0)
+        return;
+    const Uint64 now = SDL_GetTicks();
+    if (now >= g_opt.preview_deadline)
+    {
+        CancelDisplayPreview();
+        g_opt.confirm.Close();
+        return;
+    }
+    const unsigned seconds = static_cast<unsigned>((g_opt.preview_deadline - now + 999) / 1000);
+    if (seconds != g_opt.preview_seconds)
+    {
+        g_opt.preview_seconds = seconds;
+        char buffer[96];
+        SDL_snprintf(buffer, sizeof(buffer), UiText("Reverting in %u seconds."), seconds);
+        g_opt.confirm.SetNote(buffer);
+    }
+}
+
+Row ApplyDisplayRow(bool window_page)
+{
+    return When(Action("Apply", Text(), "Apply", [window_page] {
+        const DisplaySettings active = CurrentDisplay();
+        if (window_page)
+        {
+            g_opt.pending_display.render_mode = active.render_mode;
+            g_opt.pending_display.render_scale = active.render_scale;
+        }
+        else
+        {
+            g_opt.pending_display.window_mode = active.window_mode;
+            g_opt.pending_display.width = active.width;
+            g_opt.pending_display.height = active.height;
+        }
+        PreviewDisplay();
+    }), [window_page] {
+        const DisplaySettings active = CurrentDisplay();
+        const auto &pending = g_opt.pending_display;
+        return window_page ? pending.window_mode != active.window_mode ||
+                                 pending.width != active.width || pending.height != active.height
+                           : pending.render_mode != active.render_mode ||
+                                 pending.render_scale != active.render_scale;
+    });
+}
+
 Page DisplayPage()
 {
     Page page{"display", "Display", {}};
@@ -427,8 +570,40 @@ Page DisplayPage()
         "Window", Fixed("A window on the desktop, or the whole screen. Alt+Enter "
                         "switches too."),
         {"Windowed", "Borderless fullscreen"},
-        [] { return ReiPan_RendererGetWindowMode(); },
-        [](int mode) { ReiPan_RendererSetWindowMode(mode); }));
+        [] { return g_opt.pending_display.window_mode; },
+        [](int mode) { g_opt.pending_display.window_mode = mode; }));
+    static constexpr WindowSize presets[] = {
+        {640, 448}, {960, 720}, {1024, 768}, {1280, 720}, {1280, 896},
+        {1366, 768}, {1440, 900}, {1600, 900}, {1920, 1080}, {1920, 1200},
+        {2560, 1080}, {2560, 1440}, {3440, 1440}, {3840, 2160},
+    };
+    const DisplaySettings current = CurrentDisplay();
+    std::vector<WindowSize> sizes(std::begin(presets), std::end(presets));
+    const auto has_current = [&] {
+        return std::any_of(sizes.begin(), sizes.end(), [&](const WindowSize &size) {
+            return size.width == current.width && size.height == current.height;
+        });
+    };
+    if (!has_current())
+        sizes.insert(sizes.begin(), {current.width, current.height});
+    std::vector<std::string> names;
+    for (const WindowSize &size : sizes)
+        names.push_back(std::to_string(size.width) + " x " + std::to_string(size.height));
+    rows.push_back(When(Choice(
+        "Windowed resolution", Fixed("Borderless fullscreen uses the desktop resolution."),
+        std::move(names), [sizes] {
+            for (size_t i = 0; i < sizes.size(); ++i)
+            {
+                if (sizes[i].width == g_opt.pending_display.width &&
+                    sizes[i].height == g_opt.pending_display.height)
+                    return static_cast<int>(i);
+            }
+            return 0;
+        }, [sizes](int index) {
+            g_opt.pending_display.width = sizes[index].width;
+            g_opt.pending_display.height = sizes[index].height;
+        }), [] { return g_opt.pending_display.window_mode == REIPAN_WINDOW_MODE_WINDOWED; }));
+    rows.push_back(ApplyDisplayRow(true));
     rows.push_back(Choice(
         "Aspect ratio",
         Fixed("Auto fills the window and shows more of the world at the "
@@ -479,10 +654,6 @@ Page DisplayPage()
             kGradeRange[i][1], 0.05f, [i] { return GetGrade(i); },
             [i](float value) { SetGrade(i, value); }, Format("%.2f")));
     }
-    rows.push_back(Action(
-        "Reset picture", Fixed("All four back to 1.00, which skips the pass."),
-        "Reset", [] { ReiPan_RendererSetGrade(1.0f, 1.0f, 1.0f, 1.0f); }));
-
     rows.push_back(Heading("HDR"));
     rows.push_back(Choice(
         "HDR output", HdrHelp, {"Off", "Auto", "scRGB", "HDR10"},
@@ -572,6 +743,25 @@ Page DisplayPage()
                },
                Format("%.2f")),
         HdrActive));
+    rows.push_back(Heading(""));
+    rows.push_back(RestorePageDefaults([] {
+        const auto &d = ReiPan_ConfigGetDefaults()->renderer;
+        g_opt.pending_display = CurrentDisplay();
+        g_opt.pending_display.window_mode = d.window_mode;
+        g_opt.pending_display.width = d.window_width;
+        g_opt.pending_display.height = d.window_height;
+        PreviewDisplay([] {
+            const auto &defaults = ReiPan_ConfigGetDefaults()->renderer;
+            ReiPan_RendererSetAspectMode(defaults.aspect_mode, defaults.aspect_ratio);
+            ReiPan_RendererSetGrade(defaults.grade_brightness, defaults.grade_contrast,
+                                    defaults.grade_gamma, defaults.grade_saturation);
+            ReiPan_RendererSetHdrMode(defaults.hdr_mode);
+            ReiPan_RendererSetHdrPaperWhite(defaults.hdr_paper_white);
+            ReiPan_RendererSetHdrPeak(defaults.hdr_peak);
+            ReiPan_RendererSetHdrExpansion(defaults.hdr_expansion, defaults.hdr_expansion_knee);
+            ReiPan_ConfigCaptureAndSave();
+        });
+    }));
     return page;
 }
 
@@ -592,10 +782,11 @@ Page CrtPage()
                    Format(field.step < 0.01f ? "%.3f" : "%.2f")),
             enabled));
     }
-    page.rows.push_back(Action(
-        "Reset CRT", Fixed("Restore the CRT defaults."), "Reset", [] {
-            reipan_config.renderer.crt = kReiPanCrtDefaults;
-        }));
+    page.rows.push_back(Heading(""));
+    page.rows.push_back(RestorePageDefaults([] {
+        reipan_config.renderer.crt = kReiPanCrtDefaults;
+        ReiPan_ConfigCaptureAndSave();
+    }));
     return page;
 }
 
@@ -715,17 +906,8 @@ Page GraphicsPage()
         Fixed("Match the window, the PS2's own 640x448 times a scale, or the "
               "window times a scale."),
         {"Match window", "Native PS2", "Window scale"},
-        [] {
-            int mode = REIPAN_RENDER_RES_MATCH_WINDOW;
-            ReiPan_RendererGetRenderResolution(&mode, nullptr);
-            return mode;
-        },
-        [](int mode) {
-            float scale = 1.0f;
-            ReiPan_RendererGetRenderResolution(nullptr, &scale);
-            ReiPan_RendererSetRenderResolution(mode, scale);
-            ReiPan_ConfigCaptureAndSave();
-        }));
+        [] { return g_opt.pending_display.render_mode; },
+        [](int mode) { g_opt.pending_display.render_mode = mode; }));
     rows.push_back(When(
         Slider("Resolution scale",
                [] {
@@ -740,22 +922,11 @@ Page GraphicsPage()
                    return std::string(text);
                },
                0.25f, 4.0f, 0.25f,
-               [] {
-                   float scale = 1.0f;
-                   ReiPan_RendererGetRenderResolution(nullptr, &scale);
-                   return scale;
-               },
-               [](float scale) {
-                   int mode = REIPAN_RENDER_RES_MATCH_WINDOW;
-                   ReiPan_RendererGetRenderResolution(&mode, nullptr);
-                   ReiPan_RendererSetRenderResolution(mode, scale);
-               },
+               [] { return g_opt.pending_display.render_scale; },
+               [](float scale) { g_opt.pending_display.render_scale = scale; },
                Format("%.2fx")),
-        [] {
-            int mode = REIPAN_RENDER_RES_MATCH_WINDOW;
-            ReiPan_RendererGetRenderResolution(&mode, nullptr);
-            return mode != REIPAN_RENDER_RES_MATCH_WINDOW;
-        }));
+        [] { return g_opt.pending_display.render_mode != REIPAN_RENDER_RES_MATCH_WINDOW; }));
+    rows.push_back(ApplyDisplayRow(false));
     rows.push_back(Choice(
         "Upscaling", Fixed("How a smaller picture is enlarged to the window."),
         {"Sharp", "Smooth"}, [] { return ReiPan_RendererGetUpscaleFilter(); },
@@ -886,6 +1057,33 @@ Page GraphicsPage()
                    Format("%.2f")),
             FinderOn));
     }
+    rows.push_back(Heading(""));
+    rows.push_back(RestorePageDefaults([] {
+        const auto &d = ReiPan_ConfigGetDefaults()->renderer;
+        g_opt.pending_display = CurrentDisplay();
+        g_opt.pending_display.render_mode = d.render_mode;
+        g_opt.pending_display.render_scale = d.render_scale;
+        PreviewDisplay([] {
+            const auto &defaults = ReiPan_ConfigGetDefaults()->renderer;
+            ReiPan_RendererSetBackend(defaults.backend);
+            ReiPan_RendererSetUpscaleFilter(defaults.upscale_filter);
+            ReiPan_RendererSetSmooth2d(defaults.smooth_2d);
+            ReiPan_RendererSetMsaaSamples(defaults.msaa_samples);
+            ReiPan_RendererSetAnisotropy(defaults.anisotropy);
+            ReiPan_RendererSetExtraPresents(defaults.extra_presents);
+            ReiPan_RendererSetPresentInterpolation(defaults.interpolate_presents);
+            ReiPan_RendererSetGeometryInterpolation(defaults.interpolate_geometry);
+            ReiPan_RendererSetLightingMode(defaults.lighting_mode);
+            ReiPan_RendererSetShadowFilter(defaults.shadow_filter);
+            ReiPan_RendererSetFilmGrain(defaults.film_grain);
+            ReiPan_RendererSetAlphaSharpen(defaults.alpha_sharpen);
+            ReiPan_RendererSetAlphaCutoff(defaults.alpha_cutoff);
+            ReiPan_RendererSetFinderMask(defaults.finder_mask, defaults.finder_mask_blur,
+                                         defaults.finder_mask_darken, defaults.finder_mask_tint,
+                                         defaults.finder_mask_scale);
+            ReiPan_ConfigCaptureAndSave();
+        });
+    }));
     return page;
 }
 
@@ -1147,15 +1345,6 @@ Page ControlsPage()
                      "keep it still to learn it again."),
                "Recalibrate", [] { ReiPan_GyroRecalibrate(); }),
         GyroOn));
-    rows.push_back(When(
-        Action("Reset gyro", Fixed("Gyro aiming back to its defaults."),
-               "Reset", [] {
-                   EditGyro([](ReiPan_GyroSettings &s) {
-                       ReiPan_GyroDefaults(&s);
-                   });
-               }),
-        [] { return ReiPan_GyroSettingsAreDefault() == 0; }));
-
     rows.push_back(Heading("Rumble"));
     rows.push_back(When(
         Slider("Rumble strength", RumbleHelp, 0.0f, 1.0f, 0.05f,
@@ -1204,16 +1393,6 @@ Page ControlsPage()
                      "with trigger rumble the left and right triggers."),
                "Test", [] { ReiPan_HapticsTest(); }),
         RumbleOn));
-    rows.push_back(When(
-        Action("Reset rumble", Fixed("The rumble settings above back to their "
-                                     "defaults."),
-               "Reset", [] {
-                   EditRumble([](ReiPan_HapticsSettings &s) {
-                       ReiPan_HapticsDefaults(&s);
-                   });
-               }),
-        [] { return ReiPan_HapticsSettingsAreDefault() == 0; }));
-
     rows.push_back(Heading("Bindings"));
     Row reset = When(
         Action("Reset all bindings",
@@ -1229,6 +1408,27 @@ Page ControlsPage()
                }),
         [] { return ReiPan_InputBindingsAreDefault() == 0; });
     rows.push_back(std::move(reset));
+    rows.push_back(Heading(""));
+    rows.push_back(RestorePageDefaults([] {
+        OPTION_WRK defaults{};
+        OptionInit(&defaults);
+        GameOptions().b09 = defaults.now.b09;
+        GameOptions().b11 = defaults.now.b11;
+        GameOptions().b12 = defaults.now.b12;
+        GameOptions().b13 = defaults.now.b13;
+        GameOptions().pad_cfg = defaults.now.pad_cfg;
+
+        const auto &config = *ReiPan_ConfigGetDefaults();
+        reipan_config.finder_dpad_film = config.finder_dpad_film;
+        EditMouse([&config](ReiPan_GameMouseSettings &s) {
+            s.look = config.mouse.look;
+            s.sensitivity = config.mouse.sensitivity;
+            s.camera_toggle = config.mouse.camera_toggle;
+        });
+        EditGyro([](ReiPan_GyroSettings &s) { ReiPan_GyroDefaults(&s); });
+        EditRumble([](ReiPan_HapticsSettings &s) { ReiPan_HapticsDefaults(&s); });
+        ReiPan_ConfigCaptureAndSave();
+    }));
     return page;
 }
 
@@ -1360,16 +1560,12 @@ Page CameraPage()
                                 &ReiPan_OverShoulderSettings::smoothing, "%.2f"));
 
     rows.push_back(Heading(""));
-    rows.push_back(When(
-        Action("Reset camera", Fixed("The framing and options above back to "
-                                     "their defaults; the camera stays on."),
-               "Reset", [] {
-                   ReiPan_OverShoulderSettings d;
-                   ReiPan_OverShoulderDefaults(&d);
-                   d.enabled = 1;
-                   ReiPan_OverShoulderSetSettings(&d);
-               }),
-        CameraOn));
+    rows.push_back(RestorePageDefaults([] {
+        ReiPan_OverShoulderSettings defaults;
+        ReiPan_OverShoulderDefaults(&defaults);
+        ReiPan_OverShoulderSetSettings(&defaults);
+        ReiPan_ConfigCaptureAndSave();
+    }));
     return page;
 }
 
@@ -1429,19 +1625,6 @@ void BuildPages()
     g_opt.pages.push_back(ControlsPage());
     g_opt.pages.push_back(CameraPage());
     g_opt.pages.push_back(CrtPage());
-
-    for (Page &page : g_opt.pages)
-    {
-        page.rows.push_back(Heading(""));
-        page.rows.push_back(Action(
-            "Restore Port defaults",
-            Fixed("Restore default graphics, camera and input settings. Key bindings are kept."),
-            "Restore", [] {
-                g_opt.confirm.Open("Restore the Port's default settings?", "", [] {
-                    ReiPan_ConfigRestorePortDefaults();
-                });
-            }));
-    }
 
     using ReiPanRmlCommon::Escape;
     std::string tabs;
@@ -2061,6 +2244,7 @@ void Frame()
         return;
     }
 
+    UpdateDisplayPreview();
     /* Every frame, because a setting can move under the screen -- Alt+Enter,
      * the overlay -- and one that enables another greys or frees it. */
     Page &page = CurrentPage();
@@ -2090,6 +2274,7 @@ int ReiPan_RmlOptionsOpen(int from)
     g_opt.shown_help.clear();
     g_opt.shown_prompts.clear();
     g_opt.confirm.Close();
+    g_opt.pending_display = CurrentDisplay();
     /* Rebuilt on every open: what the pages hold depends on where the screen
      * was opened from, and on the hardware. */
     BuildPages();
@@ -2105,6 +2290,7 @@ int ReiPan_RmlOptionsOpen(int from)
 
 void ReiPan_RmlOptionsClose(void)
 {
+    CancelDisplayPreview();
     if (g_opt.open)
         ReiPan_ConfigCaptureAndSave();
     if (g_opt.document != nullptr)
@@ -2119,5 +2305,10 @@ void ReiPan_RmlOptionsClose(void)
 int ReiPan_RmlOptionsIsOpen(void)
 {
     return g_opt.open ? 1 : 0;
+}
+
+int ReiPan_RmlOptionsDisplayPreviewActive(void)
+{
+    return g_opt.preview_deadline != 0;
 }
 }

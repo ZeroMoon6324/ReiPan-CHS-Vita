@@ -388,6 +388,15 @@ void CmnCaptionDrawPrompts(int no, int alpha, int handle)
         {0xf2, 0x75, 0xf1, 0xcf, 0xf1, 0x26, 0x80, 0xff},  // 切换画面
     };
     static u_char sort_photos[] = {0xf3, 0x1a, 0xf3, 0x5b, 0xff};  // 排序
+    static u_char select_row[] = {0xf3, 0x4e, 0xf3, 0x4f, 0xff};  // 选择
+    static u_char turn_page[] = {0xf1, 0xcf, 0xf1, 0x8b, 0xff};  // 换页
+    static const CAPTION_ITEM list_items[] = {
+        { 0, 152, 21 }, {11, 178, 21 },
+        { 4, 226, 21 }, {13, 288, 21 },
+        { 7, 342, 21 }, {33, 392, 21 },
+        { 6, 442, 21 }, {14, 492, 21 },
+        { 1, 537, 21 }, {12, 563, 21 },
+    };
     static const int buttons[][2] = {
         {-1, -1}, {-1, -1},
         {REIPAN_MENU_CIRCLE, -1},
@@ -408,10 +417,14 @@ void CmnCaptionDrawPrompts(int no, int alpha, int handle)
         int width;
         u_char *word;
     };
-    const CAPTION_LINE &line = caption_line_tbl[no];
     const GPHASE_NODE *leaf = GetGPhaseCtrl()->leaf;
-    const bool file_menu = no == 1 && leaf != nullptr &&
-        (leaf->id == 62 || leaf->id == 86 || leaf->id == 87);
+    const int phase = leaf != nullptr ? leaf->id : -1;
+    const bool file_menu = phase == 62 || phase == 86 || phase == 87;
+    const bool list_menu = no == 1 && (phase == 59 || phase == 61 || file_menu);
+    const bool image_view = no == 8 && (phase == 85 || phase == 112);
+    const CAPTION_LINE line = list_menu
+        ? CAPTION_LINE{static_cast<int>(sizeof(list_items) / sizeof(*list_items)), list_items}
+        : caption_line_tbl[no];
     PromptItem items[CAPTION_SPR_NUM];
     int count = 0;
     int direction_row = -1;
@@ -419,21 +432,26 @@ void CmnCaptionDrawPrompts(int no, int alpha, int handle)
     {
         const CAPTION_ITEM &item = line.item[i];
         const int index = item.spr;
-        if (item.y >= 448 || index == 9)
+        if (item.y >= 448 || index == 9 || (image_view && (index == 4 || index == 7)))
             continue;
 
         // The file menu's title graphic occupies the normal guide row.
-        const int y = file_menu ? 68 : item.y;
+        const int y = list_menu && file_menu ? 68 : item.y;
+        const int x = image_view && index == 6 ? 426 : item.x;
         const bool direction_pair = index == 6 || index == 7;
         if (direction_pair)
             direction_row = y;
         u_char *word = index >= 11 && index <= 31 ? words[index - 11] : nullptr;
         if (no == 4 && index == 19)
             word = sort_photos;
+        else if (list_menu && index == 13)
+            word = turn_page;
+        else if (index == 33)
+            word = select_row;
         const int width = word != nullptr ? MsgGetLineWidth(word, nullptr) :
                           direction_pair ? 48 : index == 8 ? 52 :
                           static_cast<int>(caption_spr[index].w);
-        items[count++] = {index, item.x, y, width, word};
+        items[count++] = {index, x, y, width, word};
     }
 
     // Leave room for two full keycaps per direction pair. Preserve the row's
@@ -464,8 +482,9 @@ void CmnCaptionDrawPrompts(int no, int alpha, int handle)
             MsgDispStrInit(&disp, item.word, item.x, item.y, 0x2d, alpha, 0x20, 0, 0);
             MsgSetColorRGB(&disp, 0xa0, 0xa0, 0xa0);
             PrintMsgZ(&disp, 1);
-            ReiPan_MenuMouseNoteItem(handle, 0x3e8 + index, -1, nullptr,
-                item.x, item.y, item.width, 24, alpha);
+            if (index < CAPTION_SPR_NUM)
+                ReiPan_MenuMouseNoteItem(handle, 0x3e8 + index, -1, nullptr,
+                    item.x, item.y, item.width, 24, alpha);
             continue;
         }
 

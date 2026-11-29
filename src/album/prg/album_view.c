@@ -1582,6 +1582,11 @@ int AlbumViewMouseCell(s_char side, int cell, ReiPan_MenuBox *box)
     return 1;
 }
 
+int AlbumViewMouseCoverBox(s_char side, int right, ReiPan_MenuBox *box)
+{
+    return ReiPan_MenuMouseItemBox(AlbumViewHandle(ALBM_CMN_PHF), album_view_arw[side][right ? 0 : 1].id, box);
+}
+
 // The menu's and the sort list's row cursors as drawn, on the rows they stand on.
 int AlbumViewMouseMenuBox(ReiPan_MenuBox *box)
 {
