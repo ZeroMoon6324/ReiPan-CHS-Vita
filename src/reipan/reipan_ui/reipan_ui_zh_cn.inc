@@ -368,6 +368,8 @@
     {"Yes", "是"},
     {"No", "否"},
     {"Select", "选择"},
+    {"Move cursor", "移动"},
+    {"Adjust", "调整"},
     {"Resume", "继续"},
     {"Section", "切换页签"},
     {"Quit the game?", "退出游戏？"},

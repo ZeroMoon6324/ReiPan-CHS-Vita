@@ -1929,6 +1929,18 @@ void HandlePointer(Rml::Event &event)
         {
             ShowPage(g_opt.page + 1, true);
         }
+        else if (id == "prompt-move" || id == "prompt-adjust")
+        {
+            Rml::Element *badge = nullptr;
+            if (HasAncestorClass(target, "key", &badge))
+            {
+                const int direction = badge == tagged->GetChild(0) ? -1 : 1;
+                if (id == "prompt-move")
+                    MoveCursor(direction);
+                else if (Row *selected = SelectedRow())
+                    Adjust(*selected, direction);
+            }
+        }
         return;
     }
     if (row == nullptr || ref.page != g_opt.page)
@@ -1981,12 +1993,16 @@ void RefreshHelpAndPrompts()
     }
 
     static const ReiPanRmlCommon::Prompt kPrompts[] = {
+        {"\xe2\x86\x91 / \xe2\x86\x93", SDL_GAMEPAD_BUTTON_DPAD_UP, "Move cursor", "prompt-move",
+         SDL_GAMEPAD_BUTTON_DPAD_DOWN},
+        {"\xe2\x86\x90 / \xe2\x86\x92", SDL_GAMEPAD_BUTTON_DPAD_LEFT, "Adjust", "prompt-adjust",
+         SDL_GAMEPAD_BUTTON_DPAD_RIGHT},
         {"Q / E", SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, "Section", "prompt-next",
          SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER},
         {"Enter", SDL_GAMEPAD_BUTTON_SOUTH, "Select", nullptr},
         {"Esc", SDL_GAMEPAD_BUTTON_NORTH, "Back", "prompt-back"},
     };
-    std::string prompts = ReiPanRmlCommon::PromptsRml(kPrompts, 3);
+    std::string prompts = ReiPanRmlCommon::PromptsRml(kPrompts, SDL_arraysize(kPrompts));
     if (prompts != g_opt.shown_prompts && g_opt.prompts != nullptr)
     {
         g_opt.prompts->SetInnerRML(prompts);
