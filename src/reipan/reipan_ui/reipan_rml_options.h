@@ -13,8 +13,9 @@
  * cursor, the arrows and the slider take clicks, the sections and the prompts
  * are buttons.
  *
- * Everything applies the moment it changes.  The port's settings save
- * themselves to reipan.ini as they do from the overlay.  The game's own are
+ * Window and render resolution changes take effect through Apply and are
+ * saved after confirmation. Other Port settings save themselves to reipan.ini
+ * as they do from the overlay. The game's own are
  * written to the option work's live settings (GetOptionWrk()->now), which is
  * what the game reads and what a game save stores (save block 17), exactly
  * as an OK on the game's own option screens leaves them; the sound settings

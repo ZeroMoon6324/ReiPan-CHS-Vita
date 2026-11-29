@@ -146,7 +146,9 @@ u_short ReiPan_MouseActionPadBits(void)
 {
     g_film_dir = -1;
 
-    const PLYR_WRK *plyr = ingame_wrk.plyr_wrk;
+    const unsigned player_no = ingame_wrk.b00;
+    const PLYR_WRK *plyr = player_no < PLYR_NUM && ingame_wrk.plyr_wrk == &plyr_wrk[player_no]
+                               ? ingame_wrk.plyr_wrk : nullptr;
     if (plyr == nullptr || !InPlay() || !ReiPan_GameMouseAvailable())
     {
         g_queue_len = 0;

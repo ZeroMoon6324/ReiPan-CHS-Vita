@@ -94,8 +94,8 @@ void TitleStartFlagClear(void)
 
 // ──────────────────────────────────────────────────────────────────────
 // Save block 27. PC: the struct's host size (plyr_wrk is a pointer); FF3
-// returns 0x4c. A load leaves the saved pointer in plyr_wrk, as on the EE:
-// PlyrLoadRestore re-points it from b00 (PlyrSetCurrent).
+// returns 0x4c. Memory-card marshalling preserves the layout and resolves
+// the player from b00 instead of copying a saved process address.
 // FF3 0x001cfd40; no FF2 counterpart.
 
 int IngameWrkSaveGet(void **addr)

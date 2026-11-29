@@ -65,6 +65,7 @@ struct Row
      * depends on the hardware). */
     std::vector<std::string> names;
     std::function<int()> count_of;
+    std::function<std::string(int)> name_of;
     std::function<int()> get;
     std::function<void(int)> set;
 
@@ -105,6 +106,8 @@ struct Row
     }
     std::string NameOf(int index) const
     {
+        if (name_of)
+            return name_of(index);
         return index >= 0 && index < (int)names.size() ? names[index] : "";
     }
 };
@@ -167,6 +170,7 @@ struct OptionsState
     ReiPanRmlCommon::ConfirmDialog confirm;
     DisplaySettings pending_display{};
     DisplaySettings before_preview{};
+    bool preview_window_page = false;
     Uint64 preview_deadline = 0;
     unsigned preview_seconds = 0;
 };
@@ -463,6 +467,22 @@ DisplaySettings CurrentDisplay()
     return settings;
 }
 
+void CopyResolutionPage(DisplaySettings &target, const DisplaySettings &source,
+                        bool window_page)
+{
+    if (window_page)
+    {
+        target.window_mode = source.window_mode;
+        target.width = source.width;
+        target.height = source.height;
+    }
+    else
+    {
+        target.render_mode = source.render_mode;
+        target.render_scale = source.render_scale;
+    }
+}
+
 bool ApplyDisplay(const DisplaySettings &settings)
 {
     const DisplaySettings active = CurrentDisplay();
@@ -482,28 +502,31 @@ void CancelDisplayPreview()
     if (g_opt.preview_deadline == 0)
         return;
     ApplyDisplay(g_opt.before_preview);
-    g_opt.pending_display = CurrentDisplay();
+    CopyResolutionPage(g_opt.pending_display, CurrentDisplay(), g_opt.preview_window_page);
     g_opt.preview_deadline = 0;
 }
 
-void PreviewDisplay(std::function<void()> on_keep = {})
+void PreviewDisplay(bool window_page, std::function<void()> on_keep = {})
 {
     constexpr unsigned seconds = 15;
     g_opt.before_preview = CurrentDisplay();
-    if (g_opt.pending_display == g_opt.before_preview)
+    DisplaySettings target = g_opt.before_preview;
+    CopyResolutionPage(target, g_opt.pending_display, window_page);
+    if (target == g_opt.before_preview)
     {
         if (on_keep)
             on_keep();
         return;
     }
+    g_opt.preview_window_page = window_page;
     g_opt.preview_deadline = SDL_GetTicks() + seconds * 1000;
-    if (!ApplyDisplay(g_opt.pending_display))
+    if (!ApplyDisplay(target))
     {
         CancelDisplayPreview();
         g_opt.confirm.Open(std::string(Translate("Could not apply these display settings.")), "", nullptr);
         return;
     }
-    g_opt.pending_display = CurrentDisplay();
+    CopyResolutionPage(g_opt.pending_display, CurrentDisplay(), window_page);
     g_opt.preview_seconds = 0;
     g_opt.confirm.Open(std::string(Translate("Keep these display settings?")), "",
                        [on_keep = std::move(on_keep)] {
@@ -538,19 +561,7 @@ void UpdateDisplayPreview()
 Row ApplyDisplayRow(bool window_page)
 {
     return When(Action("Apply", Text(), "Apply", [window_page] {
-        const DisplaySettings active = CurrentDisplay();
-        if (window_page)
-        {
-            g_opt.pending_display.render_mode = active.render_mode;
-            g_opt.pending_display.render_scale = active.render_scale;
-        }
-        else
-        {
-            g_opt.pending_display.window_mode = active.window_mode;
-            g_opt.pending_display.width = active.width;
-            g_opt.pending_display.height = active.height;
-        }
-        PreviewDisplay();
+        PreviewDisplay(window_page);
     }), [window_page] {
         const DisplaySettings active = CurrentDisplay();
         const auto &pending = g_opt.pending_display;
@@ -746,11 +757,10 @@ Page DisplayPage()
     rows.push_back(Heading(""));
     rows.push_back(RestorePageDefaults([] {
         const auto &d = ReiPan_ConfigGetDefaults()->renderer;
-        g_opt.pending_display = CurrentDisplay();
         g_opt.pending_display.window_mode = d.window_mode;
         g_opt.pending_display.width = d.window_width;
         g_opt.pending_display.height = d.window_height;
-        PreviewDisplay([] {
+        PreviewDisplay(true, [] {
             const auto &defaults = ReiPan_ConfigGetDefaults()->renderer;
             ReiPan_RendererSetAspectMode(defaults.aspect_mode, defaults.aspect_ratio);
             ReiPan_RendererSetGrade(defaults.grade_brightness, defaults.grade_contrast,
@@ -903,8 +913,8 @@ Page GraphicsPage()
     }
     rows.push_back(Choice(
         "Render resolution",
-        Fixed("Match the window, the PS2's own 640x448 times a scale, or the "
-              "window times a scale."),
+        Fixed("Use the window size, PS2 pixel density, or a multiple of the "
+              "window size. All three follow the selected aspect ratio."),
         {"Match window", "Native PS2", "Window scale"},
         [] { return g_opt.pending_display.render_mode; },
         [](int mode) { g_opt.pending_display.render_mode = mode; }));
@@ -1060,10 +1070,9 @@ Page GraphicsPage()
     rows.push_back(Heading(""));
     rows.push_back(RestorePageDefaults([] {
         const auto &d = ReiPan_ConfigGetDefaults()->renderer;
-        g_opt.pending_display = CurrentDisplay();
         g_opt.pending_display.render_mode = d.render_mode;
         g_opt.pending_display.render_scale = d.render_scale;
-        PreviewDisplay([] {
+        PreviewDisplay(false, [] {
             const auto &defaults = ReiPan_ConfigGetDefaults()->renderer;
             ReiPan_RendererSetBackend(defaults.backend);
             ReiPan_RendererSetUpscaleFilter(defaults.upscale_filter);
@@ -1249,11 +1258,21 @@ Page ControlsPage()
         [](int value) { GameOptions().b09 = (u_char)value; }));
     rows.push_back(Choice(
         "Analog stick",
-        Fixed("With the Camera Obscura raised: which stick aims it and which "
-              "walks. Without it, the left stick always walks."),
+        [] {
+            return reipan_config.finder_dpad_film == 0 && GameOptions().b12 != 0
+                       ? "The D-pad aims. Choose which stick changes film and which moves."
+                       : "With the Camera Obscura raised: which stick aims it and which "
+                         "walks. Without it, the left stick always walks.";
+        },
         {"Left aims, right walks", "Right aims, left walks"},
         [] { return GameOptions().b13 != 0 ? 1 : 0; },
         [](int value) { GameOptions().b13 = (u_char)value; }));
+    rows.back().name_of = [](int index) {
+        if (reipan_config.finder_dpad_film == 0 && GameOptions().b12 != 0)
+            return index == 0 ? "Left changes film, right walks"
+                              : "Right changes film, left walks";
+        return index == 0 ? "Left aims, right walks" : "Right aims, left walks";
+    };
     rows.push_back(Choice(
         "Button layout", ButtonLayoutHelp, {"Type A", "Type B", "Type C"},
         [] { return std::clamp((int)GameOptions().pad_cfg, 0, 2); },

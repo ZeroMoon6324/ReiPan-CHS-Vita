@@ -23,6 +23,7 @@
 
 #include "common/heapctrl.h"
 #include "ingame/ingame_wrk.h"              // ingame_wrk, IngameWrkGetDifficulty
+#include "ingame/plyr/player.h"
 #include "ingame/menu/start_menu.h"          // GetFinderStateWrk, FUN_001a5e60
 #include "ingame/story_door.h"              // MapAreaNoGet
 #include "system/eeiop/cd_file_dat.h"       // ZERO3GAME_ICO, ZERO3ALBUM0_ICO
@@ -232,8 +233,7 @@ void MemoryCardSetFilePath(char *path_name, int dir_label, int file_label)
 // Gather every block of one file into addr0 and put the checksum of all
 // but the last four bytes behind them.
 // FF3 0x00202438; from MioPan mc_set_data.c:221. FF3 stops at a null address
-// or a -1 size (FF2: both); no pointer fixups yet (see MioPan's PORT note:
-// blocks holding live pointers need them once those owners exist).
+// or a -1 size (FF2: both).
 
 void SetMemoryCardSaveDataToBuff(void *addr, int dir_label, int file_label)
 {
@@ -254,6 +254,18 @@ void SetMemoryCardSaveDataToBuff(void *addr, int dir_label, int file_label)
         if (addr1 == nullptr || save_data_buff[i].size == -1)
         {
             break;
+        }
+
+        if (addr1 == reinterpret_cast<const char *>(&ingame_wrk))
+        {
+            // Keep the host save layout without writing a process address.
+            constexpr auto pointer_offset = offsetof(INGAME_WRK, plyr_wrk);
+            memset(addr0 + pointer_offset, 0, sizeof(ingame_wrk.plyr_wrk));
+            memcpy(addr0, addr1, pointer_offset);
+            constexpr auto pointer_end = pointer_offset + sizeof(ingame_wrk.plyr_wrk);
+            memcpy(addr0 + pointer_end, addr1 + pointer_end, sizeof(INGAME_WRK) - pointer_end);
+            addr0 += sizeof(INGAME_WRK);
+            continue;
         }
 
         for (j = 0; j < save_data_buff[i].size; j++)
@@ -285,6 +297,19 @@ void DevelopMemoryCardLoadData(void *addr, int dir_label, int file_label)
         if (addr1 == nullptr && save_data_buff[i].size == -1)
         {
             return;
+        }
+
+        if (addr1 == reinterpret_cast<char *>(&ingame_wrk))
+        {
+            constexpr auto pointer_offset = offsetof(INGAME_WRK, plyr_wrk);
+            constexpr auto pointer_end = pointer_offset + sizeof(ingame_wrk.plyr_wrk);
+            memcpy(addr1, addr0, pointer_offset);
+            memcpy(addr1 + pointer_end, addr0 + pointer_end, sizeof(INGAME_WRK) - pointer_end);
+            if (ingame_wrk.b00 >= PLYR_NUM)
+                ingame_wrk.b00 = 0;
+            ingame_wrk.plyr_wrk = GetPlyrWrk(ingame_wrk.b00);
+            addr0 += sizeof(INGAME_WRK);
+            continue;
         }
 
         for (j = 0; j < save_data_buff[i].size; j++)
