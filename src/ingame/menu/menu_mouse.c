@@ -9,6 +9,7 @@
 #include "system/b2d/BpCtl.h"           // BpCtlGetHandleByFileNo
 #include "main/gphase.h"                // GetGPhaseCtrl
 #include "system/os/system.h"           // GetSysWrk, SYS_WRK::GetLanguage
+#include "system/pad/pad.h"             // stick-to-direction input
 #include "system/pad/pad_ctrl.h"        // pad_key
 #include "reipan/io/reipan_input.h"
 #include "reipan/rendering/reipan_renderer.h"  // ReiPan_RendererGetViewBounds
@@ -226,23 +227,24 @@ struct PuzzleGuide
     int key_strip;
     int first_key_y;
     int row_height;
+    bool horizontal;
     int buttons[3];
 };
 
-// Texel coordinates in the SLPS_255.44 guides. The navigation row and the
-// lettering stay on the original sprites. The remaining rows draw live keys.
+// Texel coordinates in the SLPS_255.44 guides. Keep the lettering on the
+// original sprites and draw the bindings in place of the baked buttons.
 static const PuzzleGuide puzzle_guides[] = {
-    { "R caption_in",   33, 45, 27, { REIPAN_MENU_CROSS, REIPAN_MENU_TRIANGLE, -1 } },
-    { "R caption_next", 34, 46, 27, { REIPAN_MENU_CROSS, REIPAN_MENU_TRIANGLE, REIPAN_MENU_CIRCLE } },
-    { "R caption",      34, 50, 27, { REIPAN_MENU_CROSS, REIPAN_MENU_TRIANGLE, -1 } },
-    { "R cap_A",        32, 43, 24, { REIPAN_MENU_CROSS, REIPAN_MENU_TRIANGLE, -1 } },
-    { "R cap_B",        32, 43, 24, { REIPAN_MENU_CROSS, REIPAN_MENU_TRIANGLE, REIPAN_MENU_CIRCLE } },
-    { "R cap_C",        32, 43, 24, { REIPAN_MENU_CROSS, REIPAN_MENU_TRIANGLE, REIPAN_MENU_CIRCLE } },
-    { "R cap_1",        32, 48, 25, { REIPAN_MENU_CROSS, REIPAN_MENU_SQUARE, REIPAN_MENU_TRIANGLE } },
-    { "R cap_2",        32, 48, 25, { REIPAN_MENU_CROSS, REIPAN_MENU_TRIANGLE, -1 } },
-    { "R cap_3",        32, 48, 25, { REIPAN_MENU_CROSS, REIPAN_MENU_TRIANGLE, -1 } },
-    { "R cap_4",        32, 48, 25, { REIPAN_MENU_CROSS, REIPAN_MENU_TRIANGLE, -1 } },
-    { "R_cap",          57, 68, 26, { REIPAN_MENU_CROSS, REIPAN_MENU_TRIANGLE, -1 } },
+    { "R caption_in",   33, 45, 27, true,  { REIPAN_MENU_CROSS, REIPAN_MENU_TRIANGLE, -1 } },
+    { "R caption_next", 34, 46, 27, true,  { REIPAN_MENU_CROSS, REIPAN_MENU_TRIANGLE, REIPAN_MENU_CIRCLE } },
+    { "R caption",      34, 50, 27, false, { REIPAN_MENU_CROSS, REIPAN_MENU_TRIANGLE, -1 } },
+    { "R cap_A",        32, 43, 24, false, { REIPAN_MENU_CROSS, REIPAN_MENU_TRIANGLE, -1 } },
+    { "R cap_B",        32, 43, 24, false, { REIPAN_MENU_CROSS, REIPAN_MENU_TRIANGLE, REIPAN_MENU_CIRCLE } },
+    { "R cap_C",        32, 43, 24, false, { REIPAN_MENU_CROSS, REIPAN_MENU_TRIANGLE, REIPAN_MENU_CIRCLE } },
+    { "R cap_1",        32, 48, 25, true,  { REIPAN_MENU_CROSS, REIPAN_MENU_SQUARE, REIPAN_MENU_TRIANGLE } },
+    { "R cap_2",        32, 48, 25, true,  { REIPAN_MENU_CROSS, REIPAN_MENU_TRIANGLE, -1 } },
+    { "R cap_3",        32, 48, 25, true,  { REIPAN_MENU_CROSS, REIPAN_MENU_TRIANGLE, -1 } },
+    { "R cap_4",        32, 48, 25, true,  { REIPAN_MENU_CROSS, REIPAN_MENU_TRIANGLE, -1 } },
+    { "R_cap",          57, 68, 26, false, { REIPAN_MENU_CROSS, REIPAN_MENU_TRIANGLE, -1 } },
 };
 
 static const PuzzleGuide *FindPuzzleGuide(const char *name)
@@ -266,22 +268,51 @@ static int DrawPuzzleGuide(const B2D_HOOK_ARGS *args)
     if (args->a3 <= guide->key_strip || args->t0 <= end || (args->stack[3] & 0x3000))
         return B2dDrawSpriteDirect(args);
 
-    B2D_HOOK_ARGS navigation = *args;
-    navigation.t0 = start;
-    B2dDrawSpriteDirect(&navigation);
-
     const int text_x = (guide->key_strip * args->t3 + 512) / 1024;
     const int text_y = (start * args->stack[0] + 512) / 1024;
     B2D_HOOK_ARGS lettering = *args;
     lettering.a1 += guide->key_strip;
-    lettering.a2 += start;
     lettering.a3 -= guide->key_strip;
+
+    static constexpr int directions[] = { REIPAN_MENU_LEFT, REIPAN_MENU_RIGHT, REIPAN_MENU_UP, REIPAN_MENU_DOWN };
+    const int count = guide->horizontal ? 2 : 4;
+    const int gap = (2 * args->t3 + 512) / 1024;
+    ReiPan_InputPrompt prompts[4];
+    int key_widths[4];
+    int nav_width = gap;
+    for (int i = 0; i < count; ++i)
+    {
+        prompts[i] = ReiPan_InputGetDirectionPrompt(directions[i], pad_wrk[0].stick_dpad);
+        int width = 19;
+        if (prompts[i].shape == REIPAN_PROMPT_KEYCAP && prompts[i].text != nullptr)
+        {
+            const int preferred = 6 + 6 * (int)strlen(prompts[i].text);
+            if (preferred > width)
+                width = preferred < 39 ? preferred : 39;
+        }
+        key_widths[i] = (width * args->t3 + 512) / 1024;
+        nav_width += key_widths[i] + gap;
+    }
+    const int nav_y = ((guide->first_key_y - guide->row_height) * args->stack[0] + 512) / 1024;
+    const int height = (20 * args->stack[0] + 512) / 1024;
+    B2D_HOOK_ARGS navigation = lettering;
+    navigation.t0 = start;
+    navigation.t1 += nav_width > text_x ? nav_width : text_x;
+    B2dDrawSpriteDirect(&navigation);
+
+    lettering.a2 += start;
     lettering.t0 -= start;
     lettering.t1 += text_x;
     lettering.t2 += text_y;
     B2dDrawSpriteDirect(&lettering);
 
-    const int height = (20 * args->stack[0] + 512) / 1024;
+    int key_x = (int)args->t1 + gap;
+    for (int i = 0; i < count; ++i)
+    {
+        MsgDrawInputPrompt(prompts[i], key_x, (int)args->t2 + nav_y - height / 2,
+                           key_widths[i], height, (int)args->stack[1]);
+        key_x += key_widths[i] + gap;
+    }
     for (int i = 0; i < 3 && guide->buttons[i] >= 0; ++i)
     {
         const int y = ((guide->first_key_y + i * guide->row_height) * args->stack[0] + 512) / 1024;

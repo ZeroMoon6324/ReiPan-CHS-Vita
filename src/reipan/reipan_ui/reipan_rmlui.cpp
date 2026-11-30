@@ -23,6 +23,7 @@
 #include <SDL3/SDL_timer.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstring>
@@ -47,6 +48,8 @@ constexpr const char *kFontFiles[] = {
 constexpr Rml::Input::KeyIdentifier kNavKeys[4] = {
     Rml::Input::KI_UP, Rml::Input::KI_DOWN, Rml::Input::KI_LEFT,
     Rml::Input::KI_RIGHT};
+constexpr SDL_Scancode kDefaultDirectionKeys[4] = {
+    SDL_SCANCODE_UP, SDL_SCANCODE_DOWN, SDL_SCANCODE_LEFT, SDL_SCANCODE_RIGHT};
 constexpr Uint64 kNavRepeatDelayMs = 380;
 constexpr Uint64 kNavRepeatIntervalMs = 85;
 /* The left stick counts as a direction past the first and lets go below the
@@ -149,6 +152,7 @@ struct RmlState
     bool nav_dpad[4] = {};
     bool nav_stick[4] = {};
     Uint64 nav_next_repeat[4] = {};
+    std::array<Rml::Input::KeyIdentifier, SDL_SCANCODE_COUNT> keyboard_keys = {};
     float stick_x = 0.0f;
     float stick_y = 0.0f;
     /* L2 and R2, as Home and End, for a screen that pages further than L1 /
@@ -749,10 +753,6 @@ Rml::Input::KeyIdentifier ToRmlKey(SDL_Keycode key)
     }
     switch (key)
     {
-    case SDLK_UP: return KI_UP;
-    case SDLK_DOWN: return KI_DOWN;
-    case SDLK_LEFT: return KI_LEFT;
-    case SDLK_RIGHT: return KI_RIGHT;
     case SDLK_RETURN: return KI_RETURN;
     case SDLK_KP_ENTER: return KI_NUMPADENTER;
     case SDLK_ESCAPE: return KI_ESCAPE;
@@ -800,6 +800,47 @@ int PadDirection(Uint8 button)
     case SDL_GAMEPAD_BUTTON_DPAD_RIGHT: return 3;
     default: return -1;
     }
+}
+
+using DirectionKeys = std::array<SDL_Scancode, REIPAN_INPUT_MAX_SOURCES>;
+
+DirectionKeys GetDirectionKeys(int direction)
+{
+    DirectionKeys keys{};
+    ReiPan_InputButtonBinding binding{};
+    size_t count = 0;
+    if (ReiPan_InputGetButtonBinding(direction, &binding))
+    {
+        for (const ReiPan_InputSource &source : binding.src)
+        {
+            if (source.kind == REIPAN_SRC_KEY && source.code > SDL_SCANCODE_UNKNOWN &&
+                source.code < SDL_SCANCODE_COUNT)
+                keys[count++] = static_cast<SDL_Scancode>(source.code);
+        }
+    }
+    return keys;
+}
+
+int KeyboardDirection(SDL_Scancode key)
+{
+    if (key == SDL_SCANCODE_UNKNOWN)
+        return -1;
+    int fallback = -1;
+    for (int direction = 0; direction < 4; ++direction)
+    {
+        const DirectionKeys keys = GetDirectionKeys(direction);
+        if (std::find(keys.begin(), keys.end(), key) != keys.end())
+            return direction;
+        if (keys[0] == SDL_SCANCODE_UNKNOWN && key == kDefaultDirectionKeys[direction])
+            fallback = direction;
+    }
+    return fallback;
+}
+
+Rml::Input::KeyIdentifier KeyboardKey(const SDL_KeyboardEvent &event)
+{
+    const int direction = KeyboardDirection(event.scancode);
+    return direction >= 0 ? kNavKeys[direction] : ToRmlKey(event.key);
 }
 
 /* One source of one direction going down or up.  The key goes down when the
@@ -865,6 +906,7 @@ void RepeatNavigation()
  * controls, or the window has lost them. */
 void ClearNavigation()
 {
+    g_rml.keyboard_keys.fill(Rml::Input::KI_UNKNOWN);
     for (int direction = 0; direction < 4; direction++)
     {
         g_rml.nav_dpad[direction] = false;
@@ -950,16 +992,33 @@ void DispatchEvent(const SDL_Event &event)
     case SDL_EVENT_KEY_DOWN:
     {
         g_rml.using_mouse = false;
-        const Rml::Input::KeyIdentifier key = ToRmlKey(event.key.key);
-        if (!(event.key.repeat && IsActivationKey(key)))
+        const SDL_Scancode scancode = event.key.scancode;
+        Rml::Input::KeyIdentifier key = KeyboardKey(event.key);
+        if (scancode > SDL_SCANCODE_UNKNOWN && scancode < SDL_SCANCODE_COUNT)
+        {
+            auto &pressed = g_rml.keyboard_keys[scancode];
+            if (!event.key.repeat)
+                pressed = key;
+            key = pressed;
+        }
+        if (key != Rml::Input::KI_UNKNOWN && !(event.key.repeat && IsActivationKey(key)))
         {
             context->ProcessKeyDown(key, KeyModifiers());
         }
         break;
     }
     case SDL_EVENT_KEY_UP:
-        context->ProcessKeyUp(ToRmlKey(event.key.key), KeyModifiers());
+    {
+        const SDL_Scancode scancode = event.key.scancode;
+        if (scancode > SDL_SCANCODE_UNKNOWN && scancode < SDL_SCANCODE_COUNT)
+        {
+            auto &pressed = g_rml.keyboard_keys[scancode];
+            if (pressed != Rml::Input::KI_UNKNOWN)
+                context->ProcessKeyUp(pressed, KeyModifiers());
+            pressed = Rml::Input::KI_UNKNOWN;
+        }
         break;
+    }
     case SDL_EVENT_TEXT_INPUT:
         context->ProcessTextInput(Rml::String(event.text.text));
         break;
@@ -1317,6 +1376,30 @@ const char *PadButtonName(SDL_GamepadButton button)
     case REIPAN_PROMPT_RIGHT: return "\xe2\x86\x92";
     default: return prompt.text != nullptr ? prompt.text : "?";
     }
+}
+
+const char *KeyboardDirectionName(SDL_GamepadButton button)
+{
+    const int direction = PadDirection(button);
+    if (direction < 0)
+        return nullptr;
+    DirectionKeys keys = GetDirectionKeys(direction);
+    if (keys[0] == SDL_SCANCODE_UNKNOWN)
+        keys[0] = kDefaultDirectionKeys[direction];
+    for (const SDL_Scancode key : keys)
+    {
+        if (KeyboardDirection(key) != direction)
+            continue;
+        switch (key)
+        {
+        case SDL_SCANCODE_UP: return "\xe2\x86\x91";
+        case SDL_SCANCODE_DOWN: return "\xe2\x86\x93";
+        case SDL_SCANCODE_LEFT: return "\xe2\x86\x90";
+        case SDL_SCANCODE_RIGHT: return "\xe2\x86\x92";
+        default: return SDL_GetScancodeName(key);
+        }
+    }
+    return "-";
 }
 
 const char *PadTriggersName()

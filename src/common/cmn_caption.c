@@ -7,6 +7,7 @@
 #include "common/cmn_caption.h"
 
 #include <algorithm>
+#include <cstring>
 #include <stddef.h>                     // offsetof
 
 #include "common/heapctrl.h"            // heapCtrlMalloc, heapCtrlFree
@@ -451,9 +452,18 @@ void CmnCaptionDrawPrompts(int no, int alpha, int handle)
             word = turn_page;
         else if (index == 33)
             word = select_row;
-        const int width = word != nullptr ? MsgGetLineWidth(word, nullptr) :
-                          direction_pair ? 48 : index == 8 ? 52 :
-                          static_cast<int>(caption_spr[index].w);
+        int width = word != nullptr ? MsgGetLineWidth(word, nullptr) :
+                    direction_pair ? 48 : index == 8 ? 52 :
+                    static_cast<int>(caption_spr[index].w);
+        if (direction_pair)
+        {
+            for (int button : buttons[index])
+            {
+                const auto prompt = ReiPan_InputGetDirectionPrompt(button, pad_wrk[0].stick_dpad);
+                if (prompt.shape == REIPAN_PROMPT_KEYCAP && prompt.text != nullptr)
+                    width = std::max(width, 2 * std::min(36, 6 + 6 * (int)std::strlen(prompt.text)));
+            }
+        }
         items[count++] = {index, x, y, width, word};
     }
 
@@ -464,6 +474,13 @@ void CmnCaptionDrawPrompts(int no, int alpha, int handle)
         std::sort(items, items + count, [](const PromptItem &a, const PromptItem &b) {
             return a.y == b.y ? a.x < b.x : a.y < b.y;
         });
+        int first = 0;
+        while (items[first].y != direction_row)
+            ++first;
+        const int left = items[first].x;
+        int width_left = 0;
+        for (int i = first; i < count && items[i].y == direction_row; ++i)
+            width_left += items[i].width + 2;
         int right = 640;
         for (int i = count - 1; i >= 0; --i)
         {
@@ -472,6 +489,17 @@ void CmnCaptionDrawPrompts(int no, int alpha, int handle)
                 continue;
             item.x = std::min(item.x, right - item.width);
             right = item.x - 2;
+        }
+        if (items[first].x < left && width_left <= 642 - left)
+        {
+            // Recover the empty gaps before moving the guide into the title.
+            int x = left;
+            for (int i = first; i < count && items[i].y == direction_row; ++i)
+            {
+                PromptItem &item = items[i];
+                item.x = std::max(item.x, x);
+                x = item.x + item.width + 2;
+            }
         }
     }
 

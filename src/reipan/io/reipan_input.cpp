@@ -1055,6 +1055,16 @@ ReiPan_InputPrompt ReiPan_InputGetDirectionPrompt(int button, int stick_dpad)
         return ReiPan_InputGetButtonPrompt(button);
 
     EnsureBindings();
+    ReiPan_InputPrompt direct = {};
+    for (const ReiPan_InputSource &source : s_buttons[button].src)
+    {
+        const ReiPan_InputPrompt prompt = KeyboardPrompt(source);
+        if (!UsablePrompt(prompt))
+            continue;
+        if (source.code != s_default_buttons[button].src[0].code)
+            return prompt;
+        direct = prompt;
+    }
     if (stick_dpad)
     {
         const int axis = button == REIPAN_MENU_LEFT || button == REIPAN_MENU_RIGHT ? 0 : 1;
@@ -1064,13 +1074,8 @@ ReiPan_InputPrompt ReiPan_InputGetDirectionPrompt(int button, int stick_dpad)
             return prompt;
     }
 
-    for (const ReiPan_InputSource &source : s_buttons[button].src)
-    {
-        const ReiPan_InputPrompt prompt = KeyboardPrompt(source);
-        if (UsablePrompt(prompt))
-            return prompt;
-    }
-    return {REIPAN_PROMPT_TEXT, "-", REIPAN_PROMPT_KEYCAP};
+    return UsablePrompt(direct) ? direct :
+        ReiPan_InputPrompt{REIPAN_PROMPT_TEXT, "-", REIPAN_PROMPT_KEYCAP};
 }
 
 ReiPan_InputPrompt ReiPan_InputGetMouseActionPrompt(int action, int button)

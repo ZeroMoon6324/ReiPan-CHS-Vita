@@ -98,6 +98,15 @@ std::string PromptsRml(const Prompt *prompts, int count)
                       ReiPan_InputGetGamepadButtonPrompt(prompt.pad_pair).shape);
             }
         }
+        else if (const char *direction = pad ? nullptr : ReiPanRml::KeyboardDirectionName(prompt.pad))
+        {
+            badge(direction, REIPAN_PROMPT_KEYCAP);
+            if (const char *second = ReiPanRml::KeyboardDirectionName(prompt.pad_pair))
+            {
+                rml += "/";
+                badge(second, REIPAN_PROMPT_KEYCAP);
+            }
+        }
         else
         {
             std::string_view keys = pad ? prompt.pad_text : prompt.key;
