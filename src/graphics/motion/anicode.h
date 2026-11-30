@@ -79,6 +79,7 @@ enum MSG_VIEW_MODE
 
 void MsgViewSetMode(int mode);                  // MSG_VIEW_MODE_*
 void MsgViewSetMsg(int msg0, int msg1);         // also MsgPageReset
+bool MsgViewHasMultiplePages(void);
 #define MSG_VIEW_PIC_MAX 8
 void MsgViewSetPics(const int *pics, int n);    // copies n picture IDs; nullptr clears the list
 void MsgViewBackToText(int handle);             // FF3 0x0014deb8: from the pictures back to the text

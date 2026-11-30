@@ -231,6 +231,14 @@ static int MsgViewGetFadeLabel(void)
     return msg_view.pic_num > 0 ? 7 : 5;
 }
 
+bool MsgViewHasMultiplePages(void)
+{
+    if (msg_view.state == 1)
+        return msg_view.pic_num > 1;
+    return msg_view.mode != MSG_VIEW_MODE_1 &&
+        MsgGetPageBreakNum(msg_view.msg0, msg_view.msg1 + 2) > 1;
+}
+
 // ──────────────────────────────────────────────────────────────────────
 // FF3 0x0014d280
 static void MsgViewPicReset(void)
