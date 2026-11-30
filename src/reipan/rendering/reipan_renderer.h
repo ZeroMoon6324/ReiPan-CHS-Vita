@@ -24,6 +24,9 @@ void ReiPan_RendererGetViewExtend(float *ext_x, float *ext_y);
  * geometry against this instead of the fixed frame. */
 void ReiPan_RendererGetViewBounds(float *x0, float *y0, float *x1, float *y1);
 void ReiPan_RendererSetPresentInterval(int interval);
+void ReiPan_RendererSetVsync(int enabled);
+int  ReiPan_RendererGetVsync(void);
+int  ReiPan_RendererGetVsyncActive(void);
 
 /* Internal render resolution, decoupled from the window.
  *

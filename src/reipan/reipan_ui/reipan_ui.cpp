@@ -1144,7 +1144,7 @@ void PersistSettingsIfChanged()
      * breaks that rather than letting the compare read indeterminate bytes. */
     static_assert(sizeof(ReiPan_ConfigCrt) == 17 * sizeof(int),
                   "ReiPan_ConfigCrt gained padding; compare by field");
-    static_assert(sizeof(ReiPan_ConfigRenderer) == 37 * sizeof(int) + sizeof(ReiPan_ConfigCrt),
+    static_assert(sizeof(ReiPan_ConfigRenderer) == 38 * sizeof(int) + sizeof(ReiPan_ConfigCrt),
                   "ReiPan_ConfigRenderer gained padding; compare by field");
     static_assert(sizeof(ReiPan_ConfigTitleScene) ==
                       REIPAN_TITLE_NAME_MAX + 22 * sizeof(int),

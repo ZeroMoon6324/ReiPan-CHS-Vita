@@ -30,6 +30,7 @@ static constexpr ReiPan_Config kDefaultConfig = {
         /* .window_width      = */ 1280,
         /* .window_height     = */ 896,
         /* .backend           = */ REIPAN_BACKEND_AUTO,
+        /* .vsync             = */ 0,
         /* .render_mode       = */ REIPAN_RENDER_RES_MATCH_WINDOW,
         /* .render_scale      = */ 1.0f,
         /* .upscale_filter    = */ REIPAN_RENDER_FILTER_LINEAR,
@@ -1382,6 +1383,8 @@ static void ConfigLoadOnce(void)
     ReadInt("window", "width", &r->window_width);
     ReadInt("window", "height", &r->window_height);
     ReadEnum("render", "backend", kBackends, &r->backend);
+    ReadInt("render", "vsync", &r->vsync);
+    r->vsync = r->vsync != 0;
     ReadEnum("render", "mode", kRenderModes, &r->render_mode);
     ReadFloat("render", "scale", &r->render_scale);
     ReadEnum("render", "upscale_filter", kFilters, &r->upscale_filter);
@@ -1779,6 +1782,7 @@ int ReiPan_ConfigSave(void)
         ";   is undone by writing auto.\n"
         ";   SDL_GPU_DRIVER overrides it for one run.\n"
         "backend = %s\n"
+        "vsync = %d\n"
         "; match_window | native | window_scale\n"
         ";   native rasterises at 640x448 x scale, i.e. PS2 pixel density\n"
         "mode = %s\n"
@@ -1941,6 +1945,7 @@ int ReiPan_ConfigSave(void)
         r->window_width,
         r->window_height,
         EnumToName(kBackends, r->backend),
+        r->vsync,
         EnumToName(kRenderModes, r->render_mode),
         (double)r->render_scale,
         EnumToName(kFilters, r->upscale_filter),
@@ -2101,6 +2106,7 @@ void ReiPan_ConfigApply(void)
      * enforced and a hand-edited file cannot put the renderer in a state the
      * UI could not. */
     ReiPan_RendererSetBackend(r->backend);
+    ReiPan_RendererSetVsync(r->vsync);
     ReiPan_RendererSetAspectMode(r->aspect_mode, r->aspect_ratio);
     ReiPan_RendererSetRenderResolution(r->render_mode, r->render_scale);
     ReiPan_RendererSetUpscaleFilter(r->upscale_filter);
@@ -2206,6 +2212,7 @@ void ReiPan_ConfigCapture(void)
     /* The requested backend, not the one the device runs, for the reason the
      * sample count below is the requested one. */
     r->backend = ReiPan_RendererGetBackend();
+    r->vsync = ReiPan_RendererGetVsync();
     ReiPan_RendererGetAspectMode(&r->aspect_mode, &r->aspect_ratio);
     ReiPan_RendererGetRenderResolution(&r->render_mode, &r->render_scale);
     r->upscale_filter = ReiPan_RendererGetUpscaleFilter();

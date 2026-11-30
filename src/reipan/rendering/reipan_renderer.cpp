@@ -2557,6 +2557,8 @@ int g_hdr_mode = REIPAN_HDR_OFF;
 SDL_GPUSwapchainComposition g_hdr_composition =
     SDL_GPU_SWAPCHAINCOMPOSITION_SDR;
 SDL_GPUPresentMode g_present_mode = SDL_GPU_PRESENTMODE_VSYNC;
+bool g_vsync_requested = false;
+bool g_vsync_pending = false;
 /* Chosen at startup and never changed: whether the pipelines were built
  * against the 10-bit scene target HDR wants. */
 bool g_hdr_full_precision;
@@ -10339,6 +10341,46 @@ void CreateWindowAndDevice(void *ok)
     *(bool *)ok = g_device != nullptr;
 }
 
+SDL_GPUPresentMode ResolvePresentMode()
+{
+    if (!g_vsync_requested)
+    {
+        for (const SDL_GPUPresentMode mode : {SDL_GPU_PRESENTMODE_IMMEDIATE,
+                                             SDL_GPU_PRESENTMODE_MAILBOX})
+        {
+            if (SDL_WindowSupportsGPUPresentMode(g_device, g_window, mode))
+                return mode;
+        }
+    }
+    return SDL_GPU_PRESENTMODE_VSYNC;
+}
+
+void ApplyVsync()
+{
+    if (!g_vsync_pending)
+        return;
+
+    g_vsync_pending = false;
+    const SDL_GPUPresentMode wanted = ResolvePresentMode();
+    if (wanted == g_present_mode)
+        return;
+
+    if (SDL_SetGPUSwapchainParameters(g_device, g_window, g_hdr_composition, wanted))
+    {
+        g_present_mode = wanted;
+        SDL_Log("ReiPan SDL_GPU: present mode %s", PresentModeName(g_present_mode));
+    }
+    else
+    {
+        LogSdlError("SDL_SetGPUSwapchainParameters(vertical sync)");
+        // A backend can destroy the old swapchain before reporting failure.
+        if (!SDL_SetGPUSwapchainParameters(g_device, g_window, g_hdr_composition,
+                                           g_present_mode))
+            LogSdlError("SDL_SetGPUSwapchainParameters(present mode recovery)");
+    }
+    g_swapchain_format = SDL_GetGPUSwapchainTextureFormat(g_device, g_window);
+}
+
 bool EnsureRenderer()
 {
     /* Settings first, environment second: the file supplies the baseline and
@@ -10377,17 +10419,7 @@ bool EnsureRenderer()
         return false;
     }
 
-    SDL_GPUPresentMode present_mode = SDL_GPU_PRESENTMODE_IMMEDIATE;
-    if (!SDL_WindowSupportsGPUPresentMode(g_device, g_window, present_mode))
-    {
-        present_mode = SDL_GPU_PRESENTMODE_MAILBOX;
-        if (!SDL_WindowSupportsGPUPresentMode(g_device, g_window,
-                                              present_mode))
-        {
-            present_mode = SDL_GPU_PRESENTMODE_VSYNC;
-        }
-    }
-    g_present_mode = present_mode;
+    const SDL_GPUPresentMode present_mode = ResolvePresentMode();
 
     if (!SDL_SetGPUSwapchainParameters(g_device, g_window,
                                        SDL_GPU_SWAPCHAINCOMPOSITION_SDR,
@@ -10396,6 +10428,8 @@ bool EnsureRenderer()
         LogSdlError("SDL_SetGPUSwapchainParameters");
         return false;
     }
+    g_present_mode = present_mode;
+    g_vsync_pending = false;
     g_hdr_composition = SDL_GPU_SWAPCHAINCOMPOSITION_SDR;
 
     /*
@@ -13499,6 +13533,26 @@ void ReiPan_RendererGetViewBounds(float *x0, float *y0, float *x1, float *y1)
     }
 }
 
+void ReiPan_RendererSetVsync(int enabled)
+{
+    const bool requested = enabled != 0;
+    if (requested != g_vsync_requested)
+    {
+        g_vsync_requested = requested;
+        g_vsync_pending = true;
+    }
+}
+
+int ReiPan_RendererGetVsync(void)
+{
+    return g_vsync_requested;
+}
+
+int ReiPan_RendererGetVsyncActive(void)
+{
+    return g_present_mode == SDL_GPU_PRESENTMODE_VSYNC;
+}
+
 void ReiPan_RendererSetPresentInterval(int interval)
 {
     g_present_interval = interval < 1 ? 1 : interval;
@@ -14196,6 +14250,7 @@ void ReiPan_RendererBeginFrame(void)
      * this frame, and before anything acquires a swapchain texture -- the
      * composition cannot be re-negotiated with one in flight. */
     ApplyHdrComposition();
+    ApplyVsync();
     UpdateViewExtend();
     ReiPanUi::BeginFrame();
     /* Drop last frame's pins before trimming the persistent cache. */

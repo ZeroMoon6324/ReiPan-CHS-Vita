@@ -911,6 +911,15 @@ Page GraphicsPage()
                 }
             }));
     }
+    rows.push_back(Toggle(
+        "Vertical sync",
+        [] {
+            if (ReiPan_RendererGetVsync() != ReiPan_RendererGetVsyncActive())
+                return std::string(UiText("The graphics driver could not apply this setting."));
+            return std::string(UiText("Synchronize presentation with the display refresh."));
+        },
+        [] { return ReiPan_RendererGetVsync() != 0; },
+        [](bool enabled) { ReiPan_RendererSetVsync(enabled); }));
     rows.push_back(Choice(
         "Render resolution",
         Fixed("Use the window size, PS2 pixel density, or a multiple of the "
@@ -1075,6 +1084,7 @@ Page GraphicsPage()
         PreviewDisplay(false, [] {
             const auto &defaults = ReiPan_ConfigGetDefaults()->renderer;
             ReiPan_RendererSetBackend(defaults.backend);
+            ReiPan_RendererSetVsync(defaults.vsync);
             ReiPan_RendererSetUpscaleFilter(defaults.upscale_filter);
             ReiPan_RendererSetSmooth2d(defaults.smooth_2d);
             ReiPan_RendererSetMsaaSamples(defaults.msaa_samples);

@@ -51,6 +51,7 @@ typedef struct ReiPan_ConfigRenderer
     int   window_width;      /* windowed size only; fullscreen is never stored */
     int   window_height;
     int   backend;           /* REIPAN_BACKEND_*; read once, at startup */
+    int   vsync;             /* 0 off, 1 on */
     int   render_mode;       /* REIPAN_RENDER_RES_*    */
     float render_scale;
     int   upscale_filter;    /* REIPAN_RENDER_FILTER_* */
