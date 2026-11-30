@@ -19,10 +19,12 @@
         <!-- Sections and their rows are built by reipan_rml_options.cpp. -->
         <div id="tabs"></div>
         <div class="rule" id="rule-top"></div>
-        <div id="pages"></div>
-        <div class="rule" id="rule-bottom"></div>
-        <p id="help"></p>
-        <div id="prompts" class="prompts"></div>
+        <div id="options-content">
+            <div id="pages"></div>
+            <div class="rule" id="rule-bottom"></div>
+            <p id="help"></p>
+            <div id="prompts" class="prompts"></div>
+        </div>
     </div>
     <div id="confirm" class="confirm hidden">
         <div class="confirm-box window">

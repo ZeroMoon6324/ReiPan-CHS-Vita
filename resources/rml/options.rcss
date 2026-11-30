@@ -104,13 +104,21 @@
 
 /* ---- rows -------------------------------------------------------------- */
 
-#pages
+#options-content
 {
     position: absolute;
     left: 0;
     right: 0;
     top: 70dp;
-    bottom: 66dp;
+    bottom: 2dp;
+    display: flex;
+    flex-direction: column;
+}
+
+#pages
+{
+    flex: 1 1 0dp;
+    min-height: 0;
     overflow-y: auto;
 }
 
@@ -273,19 +281,15 @@
 
 #rule-bottom
 {
-    position: absolute;
-    left: -10dp;
-    right: -10dp;
-    bottom: 56dp;
+    flex-shrink: 0;
+    margin: 4dp -10dp;
 }
 
 #help
 {
-    position: absolute;
-    left: 4dp;
-    right: 4dp;
-    bottom: 20dp;
     height: 32dp;
+    flex-shrink: 0;
+    margin: 0 4dp 4dp;
     font-size: 11.5dp;
     font-style: italic;
     word-break: break-word;
@@ -294,8 +298,18 @@
 
 #prompts
 {
-    position: absolute;
-    right: 0;
-    bottom: 2dp;
-    height: 14dp;
+    flex-shrink: 0;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: flex-end;
+    gap: 2dp 10dp;
+    min-height: 14dp;
+}
+
+#prompts .prompt
+{
+    flex-shrink: 0;
+    margin-left: 0;
+    white-space: nowrap;
 }
