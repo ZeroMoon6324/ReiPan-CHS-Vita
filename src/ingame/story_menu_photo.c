@@ -629,6 +629,38 @@ void DocMenuUpdate(void)
     BpCtlMain();
 }
 
+// The layout groups include the full tab plate and its label.
+static const char *const doc_tab_name[DOC_KIND_NUM][2] =
+{
+    { "tab_siryou_on", "tab_siryou_off" },
+    { "tab_kosyo_on",  "tab_kosyo_off"  },
+    { "tab_tegami_on", "tab_tegami_off" },
+    { "tab_map_on",    "tab_map_off"    },
+};
+
+static bool DocMouseClickTab(int tab)
+{
+    const int handle = DocMenuHandle();
+    ReiPan_MenuMouseBegin(0, nullptr);
+    for (int i = 0; i < DOC_KIND_NUM; i++)
+    {
+        ReiPan_MenuBox box;
+        if (!ReiPan_MenuMouseNameBox(handle, doc_tab_name[i][0], &box)
+            && !ReiPan_MenuMouseNameBox(handle, doc_tab_name[i][1], &box))
+            continue;
+        if (!ReiPan_MenuMouseClick(box.x, box.y, box.w, box.h))
+            continue;
+
+        if (i != tab && DocListGetNum(i) > 0)
+        {
+            DocMenuSetTab(i);
+            SndSePlay(DOC_SE_PAGE, 100, 0x1000, 0, 0, 0);
+        }
+        return true;
+    }
+    return false;
+}
+
 // ──────────────────────────────────────────────────────────────────────
 // The steps (see the file comment); returns the phase to go to, -1 none.
 // FF3 0x001b0db0
@@ -650,23 +682,8 @@ static short DocMenuMain(void)
     case DOC_STEP_MAIN:
         DocMenuWdwUpdate();
         num = DocListGetNum(tab);
-        // PC: the mouse. Each tab has its label, lit or not.
-        {
-            static const char *const tabs[4][2] =
-            {
-                { "R siryou_on", "R siryou_off" }, { "R kosyo_on", "R kosyo_off" },
-                { "R tegami_on", "R tegami_off" }, { "R map_on", "R map_off" },
-            };
-
-            for (int i = 0; i < 4; i++)
-            {
-                ReiPan_MenuBox box;
-
-                if (ReiPan_MenuMouseNameBox(DocMenuHandle(), tabs[i][0], &box)
-                    || ReiPan_MenuMouseNameBox(DocMenuHandle(), tabs[i][1], &box))
-                    MenuMouseTab(tab, i, &box, REIPAN_MENU_LEFT, REIPAN_MENU_RIGHT);
-            }
-        }
+        if (DocMouseClickTab(tab))
+            return -1;
         if (DocCsrUpdate(tab, clicked) != 0)
             return -1;
         if (num > DOC_VIEW_ROWS) {
@@ -1180,15 +1197,6 @@ static void DocCslUpdate(void)
 // ──────────────────────────────────────────────────────────────────────
 // The tab sprites: "on" for the current tab, "off" for the others.
 // FF3 0x001b1ef8
-
-// data 0x325240
-static const char *const doc_tab_name[DOC_KIND_NUM][2] =
-{
-    { "tab_siryou_on", "tab_siryou_off" },
-    { "tab_kosyo_on",  "tab_kosyo_off"  },
-    { "tab_tegami_on", "tab_tegami_off" },
-    { "tab_map_on",    "tab_map_off"    },
-};
 
 static void DocTabDisp(void)
 {

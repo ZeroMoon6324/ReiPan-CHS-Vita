@@ -22,6 +22,9 @@
 void FontTexLoadReq(void);              // FF3 0x001c7c38
 // Send the font pack's textures to VRAM.
 void FontTexSendVram(void);             // FF3 0x001c7c68
+#ifdef REIPAN_SLPS_25544_CHS
+void FontTexSendVramBank(int bank);
+#endif
 // Send the extra font pack's textures to VRAM.
 void FontExTexSendVram(void);           // FF3 0x001c7c90
 

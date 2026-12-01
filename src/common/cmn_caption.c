@@ -11,6 +11,7 @@
 #include <stddef.h>                     // offsetof
 
 #include "common/heapctrl.h"            // heapCtrlMalloc, heapCtrlFree
+#include "graphics/graph2d/font.h"      // FontTexSendVramBank
 #include "graphics/graph2d/g2d_draw.h"  // SPRT_DAT, DISP_SPRT, CopySprDToSpr, DispSprD
 #include "graphics/graph2d/message.h"
 #include "graphics/graph2d/tim2.h"      // PK4SendVram
@@ -514,6 +515,10 @@ void CmnCaptionDrawPrompts(int no, int alpha, int handle)
         const int index = item.index;
         if (item.word != nullptr)
         {
+            // The page label uses bank 7, which shares its GS page with B2D textures.
+            if (index == 21)
+                FontTexSendVramBank(7);
+
             DISP_STR disp;
             MsgDispStrInit(&disp, item.word, item.x, item.y, 0x2d, alpha, 0x20, 0, 0);
             MsgSetColorRGB(&disp, 0xa0, 0xa0, 0xa0);

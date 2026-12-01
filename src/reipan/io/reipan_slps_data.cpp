@@ -335,6 +335,29 @@ void RefineMessageWording(Bytes &messages)
     }
 }
 
+void RefineDocumentWording(Bytes &messages)
+{
+    using namespace std::string_view_literals;
+    struct Document
+    {
+        size_t offset;
+        size_t original_size;
+        std::string_view revised;
+    };
+    // The input MSG_OBJ is checksum-verified. Replace each text stream in place
+    // so its pointer and the original page count still work in both viewers.
+    constexpr Document documents[] = {
+#include "reipan_slps_documents.inc"
+    };
+    for (const auto &document : documents)
+    {
+        if (document.original_size > messages.size() || document.offset > messages.size() - document.original_size ||
+            document.revised.size() > document.original_size)
+            continue;
+        std::memcpy(messages.data() + document.offset, document.revised.data(), document.revised.size());
+    }
+}
+
 std::vector<File> NativeFiles(const Bytes &catalog)
 {
     // Mount checks the size and checksum of this exact catalog before parsing it.
@@ -552,6 +575,7 @@ bool Mount(const char *catalog, const char *archive, const char *boot)
     if (messages.empty() || original_subtitles.empty() || widths.empty())
         return false;
     RefineMessageWording(messages);
+    RefineDocumentWording(messages);
     WriteWord(messages, 0x83 * 4, ReadWord(messages, 0x82 * 4));
     Pad(messages, 16);
     Bytes caption = CaptionLayout();

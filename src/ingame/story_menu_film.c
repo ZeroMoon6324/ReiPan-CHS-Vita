@@ -119,6 +119,7 @@ static int   FilmMenuGetSortOrder(void);
 static int   FilmMenuSetSortOrder(u_int order);
 static void  FilmCsrInit(int i);
 static void  FilmCsrRelease(int i);
+static bool  FilmCsrMouse(int i);
 static void  FilmCsrUpdate(int i);
 static short FilmCsrGetPos(int i);
 static short FilmCsrSetPos(int i, short pos);
@@ -295,6 +296,8 @@ static short FilmMenuMain(void)
     switch (FilmMenuGetStep())
     {
     case FILM_STEP_MAIN:
+        FilmCsrMouse(FILM_CSR_PHOTO);
+        no = (u_char)FilmCsrGetPos(FILM_CSR_PHOTO);
         FilmCsrUpdate(FILM_CSR_PHOTO);
         if (CheckPadTrgPlaySe(pad_key[PAD_KEY_OK], -1, 0) != 0)
         {
@@ -344,9 +347,12 @@ static short FilmMenuMain(void)
         break;
 
     case FILM_STEP_SORT:
+    {
+        const bool clicked = FilmCsrMouse(FILM_CSR_SORT);
         pos = FilmCsrGetPos(FILM_CSR_SORT);
-        FilmCsrUpdate(FILM_CSR_SORT);
-        if (CheckPadTrgPlaySe(pad_key[PAD_KEY_OK], -1, 0) != 0)
+        if (!clicked)
+            FilmCsrUpdate(FILM_CSR_SORT);
+        if (clicked || CheckPadTrgPlaySe(pad_key[PAD_KEY_OK], -1, 0) != 0)
         {
             if (pos == FilmCsrGetSaved(FILM_CSR_SORT))
             {
@@ -370,6 +376,7 @@ static short FilmMenuMain(void)
         FilmMenuSetStep(FILM_STEP_MAIN);
         SndSePlay(FILM_SE_CANCEL, 100, 0x1000, 0, nullptr, 0);
         return -1;
+    }
 
     case FILM_STEP_DELETE:
         if ((GetFilePhotoState(no) & PICTURE_STATUS_PROTECT) == 0)
@@ -525,25 +532,49 @@ static void FilmCsrRelease(int i)
     MenuCsrObjRelease(&film_csr[i]);
 }
 
+static bool FilmCsrMouse(int i)
+{
+    const FILM_CSR_CFG &cfg = film_csr_cfg[i];
+    const int handle = BpCtlGetHandleByFileNo(cfg.file + GetSysWrk()->GetLanguage());
+    ReiPan_MenuBox first;
+
+    ReiPan_MenuMouseBegin(0, nullptr);
+    // The thumbnail and sort sprites have stationary first-cell anchors.
+    if (!ReiPan_MenuMouseItemBox(handle, i == FILM_CSR_PHOTO ? FILM_ITEM_THUMBS : cfg.item, &first))
+        return false;
+
+    if (i == FILM_CSR_PHOTO)
+        first = MenuMouseBoxGrow(first, 3.0f, 2.0f);
+    else
+    {
+        first.y += (first.h - cfg.dy) * 0.5f;
+        first.h = (float)cfg.dy;
+    }
+
+    for (int row = 0; row < cfg.h; row++)
+        for (int col = 0; col < cfg.w; col++)
+        {
+            const ReiPan_MenuBox box = {first.x + col * cfg.dx, first.y + row * cfg.dy, first.w, first.h};
+            const bool clicked = ReiPan_MenuMouseClick(box.x, box.y, box.w, box.h) != 0;
+            if (!clicked && !ReiPan_MenuMouseHover(box.x, box.y, box.w, box.h))
+                continue;
+
+            const short pos = (short)(col + row * cfg.w);
+            if (pos != FilmCsrGetPos(i))
+            {
+                MenuCsrObjSetPos(&film_csr[i], pos, -1, -1, -1, -1);
+                SndSePlay(FILM_SE_MOVE, 100, 0x1000, 0, nullptr, 0);
+            }
+            return clicked;
+        }
+    return false;
+}
+
 // FF3 0x0022f7b0
 
 static void FilmCsrUpdate(int i)
 {
     MENU_CSR_WRK *csr = &film_csr[i];
-
-    // PC: the mouse. The slot cursor's sprite moves; the sort cursor's is drawn
-    // moved by its hook, so its item stays on the first row.
-    if (i == FILM_CSR_PHOTO)
-    {
-        MenuMouseCsrGrid(csr, film_grid, BpCtlGetHandleByFileNo(FilmMenuFile()));
-    }
-    else
-    {
-        ReiPan_MenuBox box;
-
-        if (ReiPan_MenuMouseItemBox(BpCtlGetHandleByFileNo(FilmMenuFile()), film_csr_cfg[i].item, &box))
-            MenuMouseCsrOrigin(csr, &box, (float)film_csr_cfg[i].dx, (float)film_csr_cfg[i].dy);
-    }
     MenuCsrObjUpdate(csr, 0);
     MenuCsrObjIsMovedSe(csr, FILM_SE_MOVE);
 }

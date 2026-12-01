@@ -28,6 +28,13 @@ void FontTexSendVram(void)
     PK4SendVram(ReiPan_GetHostPointer(FONT_TEX_ADRS), 0, -1, -1);
 }
 
+#ifdef REIPAN_SLPS_25544_CHS
+void FontTexSendVramBank(int bank)
+{
+    Tim2PackSend(ReiPan_GetHostPointer(FONT_TEX_ADRS), bank, 0, -1, -1);
+}
+#endif
+
 // FF3 0x001c7c90.
 void FontExTexSendVram(void)
 {

@@ -131,6 +131,7 @@ static int   MenuFileSetStarted(u_int started);
 static int   MenuFileCsrGetNum(int csr);
 static void  MenuFileCsrInit(void);
 static void  MenuFileCsrRelease(void);
+static int   MenuFileCsrMouse(int csr, int focus);
 static void  MenuFileCsrUpdate(int csr);
 static void  MenuFileCsrPagePrev(int csr);
 static void  MenuFileCsrPageNext(int csr);
@@ -348,7 +349,6 @@ static short MenuFileListPad(void)
 {
     short next = -1;
     int   focus;
-    short memo;
     int   to;
     u_int se;
 
@@ -358,13 +358,34 @@ static short MenuFileListPad(void)
         return MENU_FILE_FIRST_PHASE;
     }
     focus = MenuFileGetFocus();
-    memo  = MenuFileGetMemo();
-    MenuFileCsrUpdate(focus);
+    const int tab = MenuFileCsrMouse(MENU_FILE_CSR_TAB, focus);
+    if (tab >= 0)
+    {
+        if (tab != MenuFileGetTab())
+        {
+            MenuFileCsrSetPos(MENU_FILE_CSR_TAB, tab);
+            SndSePlay(MENU_FILE_SE_MOVE, 100, 0x1000, 0, nullptr, 0);
+        }
+        return -1;
+    }
+    const int row = MenuFileCsrMouse(MENU_FILE_CSR_ROW, focus);
+    short memo;
+    if (row >= 0)
+    {
+        MenuFileCsrSetPos(MENU_FILE_CSR_ROW, row);
+        focus = MenuFileSetFocus(MENU_FILE_CSR_ROW);
+        memo = MenuFileGetMemo();
+    }
+    else
+    {
+        memo = MenuFileGetMemo();
+        MenuFileCsrUpdate(focus);
+    }
     if (MenuFileGetStarted() == 0)
     {
         MenuFileSetStarted(1);
     }
-    if (MenuFileCsrGetPageRows(focus) < MenuFileCsrGetNum(focus))
+    if (row < 0 && MenuFileCsrGetPageRows(focus) < MenuFileCsrGetNum(focus))
     {
         if (CheckPadRptPlaySe(pad_key[PAD_KEY_PAGE_PREV], -1, 0) != 0)
         {
@@ -380,7 +401,7 @@ static short MenuFileListPad(void)
         }
     }
 
-    if (CheckPadTrgPlaySe(pad_key[PAD_KEY_OK], -1, 0) != 0
+    if (row >= 0 || CheckPadTrgPlaySe(pad_key[PAD_KEY_OK], -1, 0) != 0
         || (focus == MENU_FILE_CSR_TAB && CheckPadTrgPlaySe(MENU_FILE_PAD_NEXT, -1, 0) != 0))
     {
         to = focus + 1;
@@ -574,16 +595,40 @@ static void MenuFileCsrRelease(void)
     }
 }
 
+// The first category and title items stay in place as the selection moves.
+static int MenuFileCsrMouse(int csr, int focus)
+{
+    const int handle = BpCtlGetHandleByFileNo(GetMenuLangFileNo());
+    ReiPan_MenuBox box;
+
+    ReiPan_MenuMouseBegin(0, nullptr);
+    if (!ReiPan_MenuMouseItemBox(handle, csr == MENU_FILE_CSR_TAB ? MENU_FILE_ITEM_TABS
+                                                                : MENU_FILE_ITEM_ROWS, &box))
+        return -1;
+
+    if (csr == MENU_FILE_CSR_ROW)
+        box.w = 0x100;   // The memo title hook draws a full 256-pixel strip.
+    box.h = MENU_FILE_ROW_STEP;
+
+    const int top = MenuFileCsrGetPageTop(csr);
+    const int num = MenuFileCsrGetNum(csr);
+    const int rows = MenuFileCsrGetPageRows(csr);
+    for (int i = 0; i < rows && top + i < num; i++, box.y += MENU_FILE_ROW_STEP)
+    {
+        if (ReiPan_MenuMouseClick(box.x, box.y, box.w, box.h))
+            return top + i;
+        if (csr == focus && MenuMouseCsrWork(MenuFileCsrGetWrk(csr), top + i, &box))
+            break;
+    }
+    return -1;
+}
+
 // FF3 0x00205298
 // callcheck: MenuFileCsrGetPos (inline MenuFileCsrGetWrk)
-
 static void MenuFileCsrUpdate(int csr)
 {
     MENU_CSR_WRK *wrk = MenuFileCsrGetWrk(csr);
 
-    // PC: the mouse. The tab cursor's bar, or the row cursor's.
-    MenuMouseCsrGrid(wrk, file_grid[csr == MENU_FILE_CSR_TAB ? 0 : 2],
-                     BpCtlGetHandleByFileNo(GetMenuLangFileNo()));
     MenuCsrObjUpdate(wrk, 0);
     MenuCsrObjIsMovedSe(wrk, MENU_FILE_SE_MOVE);
 }

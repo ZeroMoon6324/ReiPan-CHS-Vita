@@ -279,6 +279,13 @@ static void PhotoMapUpdate(void)
 // previous / next map.
 // FF3 0x001b2b60
 
+static bool PhotoMapArrowClicked(int handle, int item)
+{
+    ReiPan_MenuBox box;
+    return ReiPan_MenuMouseItemBox(handle, item, &box) &&
+           ReiPan_MenuMouseClick(box.x, box.y, box.w, box.h);
+}
+
 static short PhotoMapMain(void)
 {
     int dir;
@@ -289,9 +296,13 @@ static short PhotoMapMain(void)
         return PHASE_STORY_MENU_PHOTO;
     }
     if (DocMenuGetNum(DocMenuGetTab()) > 1) {
-        if (CheckPadRptPlaySe(pad_key[PAD_KEY_PAGE_PREV] | 0x8000, -1, 0))
+        const int handle = BpCtlGetHandleByFileNo(FILE_ETURAN_PHOTO_PHF);
+        // The left and right children of the photo layout's "arw" group.
+        if (PhotoMapArrowClicked(handle, 0x3ed) ||
+            CheckPadRptPlaySe(pad_key[PAD_KEY_PAGE_PREV] | 0x8000, -1, 0))
             dir = -1;
-        else if (CheckPadRptPlaySe(pad_key[PAD_KEY_PAGE_NEXT] | 0x2000, -1, 0))
+        else if (PhotoMapArrowClicked(handle, 0x3eb) ||
+                 CheckPadRptPlaySe(pad_key[PAD_KEY_PAGE_NEXT] | 0x2000, -1, 0))
             dir = 1;
         else
             return -1;
