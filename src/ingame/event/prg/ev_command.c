@@ -208,8 +208,8 @@ static int EventStreamFile(int file)
 static int EventSoundBankFile(int file)
 {
 #ifdef REIPAN_SLPS_25544_CHS
-    if (file >= 0x1911 && file <= 0x1af3 && (file & 1) != 0)
-        return SHOCK_00_BD_BD + file - 0x1911;
+    if (file >= 0x190b && file <= 0x1af3 && (file & 1) != 0)
+        return SYS_BASE_BD_BD + file - 0x190b;
     if (file >= 0)
         return -1;
 #endif
@@ -3727,19 +3727,21 @@ void EvSoundRestart(void)
 
 static void EvBankSoundSub(u_int se, SND_3D_SET *set)
 {
-    int bank;
-    int sound_id;
+    const int bank = EventSoundBankFile((int)(se >> 16));
+    if (bank < 0)
+        return;
 
-    bank = (int)(se >> 16);
+    const u_int sound = ((u_int)bank << 16) | (se & 0xffff);
     if (SndSeBankIsEntry(bank) != 0 && SndSeBankIsLoaded(bank) != 0) {
-        sound_id = SndSePlay(se, 100, 0x1000, 0, set, 0);
-        if (SndSeIsLoop(se) != 0) {
+        const int sound_id = SndSePlay(sound, 100, 0x1000, 0, set, 0);
+        if (sound_id != SND_SE_PLAY_ERROR && SndSeIsLoop(sound) != 0) {
+            // SOUND_STOP uses the ID from the script.
             Regist_SoundID(sound_id, (int)se, 0);
         }
         return;
     }
 
-    SndSeAutoPlay(se, 100, 0x1000, 0, set, 0);
+    SndSeAutoPlay(sound, 100, 0x1000, 0, set, 0);
 }
 
 // ──────────────────────────────────────────────────────────────────────

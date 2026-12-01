@@ -64,6 +64,9 @@ int  ReiPan_HapticsSettingsAreDefault(void);
  * themselves when the frames do.  Returns non-zero with a pad to shake. */
 int ReiPan_HapticsMotors(unsigned char small_on, unsigned char big_power);
 
+/* Motors for the current cutscene picture. Zero stops the scene's output. */
+void ReiPan_HapticsSceneMotors(unsigned char small_on, unsigned char big_power);
+
 /* Raise a cue; `strength` is 0..1. */
 void ReiPan_HapticsCue(int cue, float strength);
 

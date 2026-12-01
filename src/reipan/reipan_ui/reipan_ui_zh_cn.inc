@@ -349,7 +349,7 @@
     {"D-pad aims", "瞄准"},
     {"D-pad walks", "行走"},
     {"D-pad up/down changes film", "上下切换胶卷"},
-    {"The mouse wheel changes film in all layouts. In Walk mode, stop moving to shoot.", "各档均可用滚轮换胶卷。选择「行走」时，请停下再拍摄。"},
+    {"In Aim or Walk, hold LT/L2 and press left/right to change film. The mouse wheel works in all layouts. Stop moving to shoot in Walk.", "瞄准或行走档可按住 LT／L2 再按左右方向键换卷。各档均可用滚轮换卷。行走档请停下再拍摄。"},
     {"D-pad up/down", "方向键上下"},
     {"D-pad left/right", "方向键左右"},
     {"Aiming stick left/right", "瞄准摇杆左右"},

@@ -23,6 +23,7 @@
 #include "graphics/motion/anicode.h"        // B2D_HOOK_REC, B2dSetHookList, SetDefaultGsDrawState
 #include "ingame/menu/menu_bg.h"            // B2dHookPrintMsg, B2dHookPrintNumber, B2dDrawSpriteDirectLinear
 #include "ingame/menu/menu_csr.h"
+#include "ingame/story_menu.h"              // IsLockTblOn
 #include "main/gphase.h"
 #include "outgame/option.h"                 // GetOptionWrk
 #include "reipan/reipan_config.h"            // viewfinder film layout
@@ -213,10 +214,17 @@ static int UnitPressureToAxis(u_char press)
     return (u_short)((p * 0x7f - 0xfe) / 0x2e);
 }
 
+static bool UnitFinderFilmModifierHeld(void)
+{
+    // The map button is free while the camera is up.
+    return IsLockTblOn(0x15) == 0 && CheckPadNowPlaySe((u_short)pad_key[PAD_KEY_MAP], -1, 0);
+}
+
 static bool UnitFinderDpadStick(u_char *x, u_char *y)
 {
-    const int left  = UnitPressureToAxis(PadGetPressure(1, 0));
-    const int right = UnitPressureToAxis(PadGetPressure(0, 0));
+    const bool film = UnitFinderFilmModifierHeld();
+    const int left  = film ? 0 : UnitPressureToAxis(PadGetPressure(1, 0));
+    const int right = film ? 0 : UnitPressureToAxis(PadGetPressure(0, 0));
     const int up    = UnitPressureToAxis(PadGetPressure(2, 0));
     const int down  = UnitPressureToAxis(PadGetPressure(3, 0));
     if (left + right + up + down == 0)
@@ -292,8 +300,10 @@ int GetDirTrg(u_char dir)
     if (dir < 2) {
         if (ReiPan_MouseActionFilmTrg(dir))
             return 1;
-        return reipan_config.finder_dpad_mode == REIPAN_FINDER_DPAD_FILM &&
-               CheckPadTrgPlaySe(dir == 0 ? 0x1000 : 0x4000, -1, 0);
+        if (reipan_config.finder_dpad_mode == REIPAN_FINDER_DPAD_FILM)
+            return CheckPadTrgPlaySe(dir == 0 ? 0x1000 : 0x4000, -1, 0);
+        return UnitFinderFilmModifierHeld() &&
+               CheckPadTrgPlaySe(dir == 0 ? 0x8000 : 0x2000, -1, 0);
     }
     return dir == 3 && PadGetStickByte(0, 0, 0) == 4 && PadGetStickWord(0, 0, 0) == 1;
 }

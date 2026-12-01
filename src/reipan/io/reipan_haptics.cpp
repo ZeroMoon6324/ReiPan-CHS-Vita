@@ -218,6 +218,8 @@ Uint64             g_search_next;
 
 Motors g_game;                          /* the game's two, until g_game_until */
 Uint64 g_game_until;
+Motors g_scene;                         /* the current cutscene picture */
+Uint64 g_scene_until;
 Voice  g_voice[REIPAN_CUE_COUNT];
 Uint64 g_test_start;                    /* 0: none running */
 
@@ -317,6 +319,13 @@ Motors Mix(Uint64 now)
     {
         out.low = g_game.low;
         out.high = g_game.high;
+    }
+    if (now < g_scene_until)
+    {
+        out.low = fmaxf(out.low, g_scene.low);
+        out.high = fmaxf(out.high, g_scene.high);
+        out.left = g_scene.left;
+        out.right = g_scene.right;
     }
 
     for (int i = 0; i < REIPAN_CUE_COUNT; i++)
@@ -427,7 +436,7 @@ void Apply(Uint64 now)
 bool Busy(Uint64 now)
 {
     if (Any(g_out) || g_test_start != 0 ||
-        (now < g_game_until && Any(g_game)))
+        (now < g_game_until && Any(g_game)) || now < g_scene_until)
     {
         return true;
     }
@@ -732,6 +741,24 @@ int ReiPan_HapticsMotors(unsigned char small_on, unsigned char big_power)
     return pad;
 }
 
+void ReiPan_HapticsSceneMotors(unsigned char small_on, unsigned char big_power)
+{
+    Lock();
+    const bool active = small_on != 0 || big_power != 0;
+    if (g_pad != nullptr && (active || g_scene_until != 0))
+    {
+        const Uint64 now = SDL_GetTicks();
+        g_scene.low = (float)big_power / 255.0f;
+        g_scene.high = small_on != 0 ? 1.0f : 0.0f;
+        PlayScene(0.0f, fmaxf(g_scene.low, small_on != 0 ? 0.6f : 0.0f), &g_scene);
+        g_scene_until = active ? now + kMotorsMs : 0;
+        Apply(now);
+        if (active)
+            Wake(kTickMs);
+    }
+    Unlock();
+}
+
 void ReiPan_HapticsCue(int cue, float strength)
 {
     if (cue < 0 || cue >= REIPAN_CUE_COUNT)
@@ -800,6 +827,7 @@ void ReiPan_HapticsSetGamepad(SDL_Gamepad *gamepad)
     Lock();
     Silence();
     g_game = Motors{};
+    g_scene_until = 0;
     Send(Motors{});
     ReleaseXbox();
     g_triggers = REIPAN_TRIGGERS_NONE;

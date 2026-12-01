@@ -44,7 +44,7 @@
 #include "ingame/story_menu.h"          // LockTblInc / Dec, IsLockTblOn / Cnt
 #include "main/gphase.h"                // GetGPhaseCtrl
 #include "reipan/os/reipan_rand.h"      // PC: ReiPan_Rand
-#include "system/os/system.h"           // GetFrameTimeScale, GetPALMode
+#include "system/os/system.h"           // GetFrameTimeScale, GetPALMode, kGameTicksPerDiscFrame
 #include "system/pad/pad_ctrl.h"        // CheckPadTrgPlaySe, pad_key
 
 // ──────────────────────────────────────────────────────────────────────
@@ -311,7 +311,8 @@ static void PlyrCameraMoveUpdate(PLYR_CAMERA_WRK *cam)
     cam->move[0] = -static_cast<CharModel *>(cam->mdl)->GetRootMove(0, 1);
     cam->move[1] = -static_cast<CharModel *>(cam->mdl)->GetRootMove(1, 1);
     cam->move[2] = static_cast<CharModel *>(cam->mdl)->GetRootMove(2, 1);
-    scale = GetFrameTimeScale();
+    // GetRootMove already uses the motion step. Keep the original video-mode scale.
+    scale = GetFrameTimeScale() * kGameTicksPerDiscFrame;
     for (i = 0; i < 4; i++)
         cam->move[i] *= scale;
 

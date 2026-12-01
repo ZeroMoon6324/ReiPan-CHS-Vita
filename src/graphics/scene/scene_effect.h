@@ -24,8 +24,8 @@ int  SceneEffectLenzFlareFlgGet(void);  // FF3 0x00256030
 // The flare on a man model's lantern: efct[0]'s lens point and aim, the
 // level the model's alpha / 128 (the man model draw, 0x252630).
 void SceneEffectLenzFlareExec(SCN_MDL *mdl);    // FF3 0x00256040
-// Runs the effect script data (the scene's file + 2) up to movie frame
-// frame (x 1.2 on PAL); nothing when data is null.
+// Runs the effect script (the scene's file + 2) up to the one-based picture
+// currently displayed by the movie decoder.
 void SceneMovieEffectMain(int frame, void *data);   // FF3 0x00256a20
 
 #endif /* _GRAPHICS_SCENE_SCENE_EFFECT_H */

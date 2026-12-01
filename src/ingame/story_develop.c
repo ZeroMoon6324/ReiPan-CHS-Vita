@@ -49,7 +49,7 @@
 #include "system/eeiop/cd_file_dat.h"   // GENZOU_PHF, MENU_GENZOU_BD_BD
 #include "system/eeiop/snd_buffer.h"    // SndBufFadeStop
 #include "system/os/sys_heap.h"         // GetSystemHeapWrkP
-#include "system/os/system.h"           // GetPALMode
+#include "system/os/system.h"           // GetPALMode, kGameTicksPerDiscFrame
 #include "system/pad/pad.h"             // pad_wrk[0].stick_dpad
 #include "system/pad/pad_ctrl.h"        // pad_key, CheckPadTrgPlaySe
 #include "ingame/menu/menu_file_list.h" // MemoMenuIsEnable
@@ -1337,7 +1337,7 @@ int init_Story_DevelopFilm(void)
     case 1:
         pic = develop_dat[DevelopCsrGetFilm()].menu_pic;
         develop_pic_done->enable   = 0;
-        develop_pic_done->fade_len = 0x96;
+        develop_pic_done->fade_len = 150 * kGameTicksPerDiscFrame;
         develop_pic_done->mode     = 1;
         develop_pic_done->fix      = 0;
         develop_pic_done->fade_max = 0xff;
@@ -1346,7 +1346,7 @@ int init_Story_DevelopFilm(void)
         thumb = DevelopThumbCur();
         if (thumb != nullptr) {                     // PC: the ROM writes through address 0 without films
             thumb->enable   = 0;
-            thumb->fade_len = 0x96;
+            thumb->fade_len = develop_pic_done->fade_len;
             thumb->pic      = (short)(pic + 3);
         }
         develop_film_wait = 0;
@@ -1381,7 +1381,7 @@ int one_Story_DevelopFilm(void)
         GPhaseCtrlRequest(PHASE_STORY_DEVELOP, 0);
         return 1;
     }
-    if (develop_film_wait < 0x1e) {
+    if (develop_film_wait < 30 * kGameTicksPerDiscFrame) {
         develop_film_wait++;
         return 0;
     }

@@ -124,7 +124,8 @@ void RandGhostMain(void)
     plyr = ingame_wrk.plyr_wrk;
     if (rand_ghost_area[area].off == 0 && rand_ghost_area[area].set >= 0)
     {
-        step = RandGhostCandle()->out != 0 ? 2.5f : 1.0f;
+        // The region-specific timer is stored in disc frames.
+        step = (RandGhostCandle()->out != 0 ? 2.5f : 1.0f) / kGameTicksPerDiscFrame;
 
         if (RandGhostLiveRowNum() < RandGhostRowNum())
         {

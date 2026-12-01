@@ -1253,7 +1253,8 @@ Page ControlsPage()
         [](int value) { GameOptions().b11 = (u_char)value; }));
     rows.push_back(Choice(
         "Viewfinder D-pad",
-        Fixed("The mouse wheel changes film in all layouts. In Walk mode, stop moving to shoot."),
+        Fixed("In Aim or Walk, hold LT/L2 and press left/right to change film. "
+              "The mouse wheel works in all layouts. Stop moving to shoot in Walk."),
         {"D-pad aims", "D-pad walks", "D-pad up/down changes film"},
         [] { return reipan_config.finder_dpad_mode; },
         [](int value) { reipan_config.finder_dpad_mode = value; }));

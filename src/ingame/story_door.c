@@ -607,8 +607,8 @@ static void MapDoorRoomChange(void)
         mot->SetPose(DoorDatGetMotNo(door->dat_id));
     }
     MapDoorVecCoordSet();
-    SndSePlay(MapDoorSe(door, 1), 100, 0x1000, 0, nullptr, 0);
-    SndSeBankReleaseAfterPlay((int)MapDoorSe(door, 1), MapDoorSeFile(door), 0);
+    const int sound_id = SndSePlay(MapDoorSe(door, 1), 100, 0x1000, 0, nullptr, 0);
+    SndSeBankReleaseAfterPlay(sound_id, MapDoorSeFile(door), 0);
 
     room = MapLoadGetBuffID(map_door_area);
     if (MapLoadCheckBuffPos(room, plyr->floor, plyr->pos) == 0)
@@ -905,8 +905,8 @@ int MapDoorModeWait(void)
     else
     {
         map_door_step = MapDoorModeClose;
-        SndSePlay(MapDoorSe(door, 2), 100, 0x1000, 0, nullptr, 0);
-        SndSeBankReleaseAfterPlay((int)MapDoorSe(door, 2), MapDoorSeFile(door), 0);
+        const int sound_id = SndSePlay(MapDoorSe(door, 2), 100, 0x1000, 0, nullptr, 0);
+        SndSeBankReleaseAfterPlay(sound_id, MapDoorSeFile(door), 0);
     }
     return ret;
 }

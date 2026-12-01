@@ -604,6 +604,7 @@ void WatchEventShot()
     const float *pos = g_stock_cam.matCoord[3];
     if (!g_event_prev || Dist(pos, g_event_last_pos) > kEventCutDist)
     {
+        g_guide_ticks = 0;
         g_guide_pending = 1;
     }
     memcpy(g_event_last_pos, pos, sizeof(g_event_last_pos));
@@ -950,6 +951,10 @@ void ReiPan_OverShoulderCameraCtrl(void)
     const int over_event = g_game_camera == REIPAN_OTS_CAM_EVENT &&
                            g_set.scare_camera != REIPAN_OTS_SCARE_ORIGINAL &&
                            g_walk_free_ticks >= kEventFreeTicks;
+    if (!g_set.enabled || !over_event || g_set.scare_camera != REIPAN_OTS_SCARE_GUIDED)
+    {
+        g_guide_ticks = 0;
+    }
     if (!g_set.enabled || plyr == nullptr ||
         (g_game_camera != REIPAN_OTS_CAM_MAP && !over_event))
     {

@@ -24,9 +24,9 @@
 #include "graphics/movie/movie_title_dat.h" // GetMovieTitleDat, MovieTitleIsEveryDisp
 #include "graphics/scene/scene.h"       // GetFileNoFromSceneNo, SceneDatGetValue
 #include "graphics/scene/scene_effect.h"    // SceneMovieEffectMain
+#include "system/playpss/playpss.h"    // playPssGetFrameIndex
 #ifdef REIPAN_SLPS_25544_CHS
 #include "graphics/movie/slps_captions.h"
-#include "system/playpss/playpss.h"    // playPssGetFrameIndex
 #endif
 
 #define MOVIE_TITLE_CENTER_X    320.0f  // captions are centred here
@@ -62,19 +62,20 @@ int InitMovieWithTitle(int scene_no, int audio_flg)
 int PlayMovieWithTitle(void *eff_data, int subtitle_on, int skip, u_int pad)
 {
     int ret = MovieDispMain(skip, (int)pad);
-    int cnt = MovieCountGet();
-
-    if (eff_data != nullptr)
-    {
-        SceneMovieEffectMain(cnt, eff_data);
-        ScreenFlashDraw();
-    }
     if (ret == 0)
     {
+        const int picture = playPssGetFrameIndex();
+        if (eff_data != nullptr && picture >= 0)
+        {
+            // The effect script is one-based. Pacing and dropped pictures
+            // can make the decoded index diverge from the game loop count.
+            SceneMovieEffectMain(picture + 1, eff_data);
+            ScreenFlashDraw();
+        }
 #ifdef REIPAN_SLPS_25544_CHS
-        MovieTitleMain(playPssGetFrameIndex(), subtitle_on);
+        MovieTitleMain(picture, subtitle_on);
 #else
-        MovieTitleMain(cnt, subtitle_on);
+        MovieTitleMain(MovieCountGet(), subtitle_on);
 #endif
     }
     return ret;

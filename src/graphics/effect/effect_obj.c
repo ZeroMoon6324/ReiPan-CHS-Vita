@@ -90,6 +90,7 @@
 static MANY_CANDLE_LOAD_CTRL ManyCandleLoadCtrl;    // bss 0x3a6a40
 static THUNDER_LIGHT_CTRL    ThunderLightCtrl;      // bss 0x3a6a80
 static SEAL_DOOR_BURN_CTRL   SealDoorBurnCtrl;      // bss 0x3a7750 (FF2 DoorSealDisappearCtrl)
+static int                  SealDoorBurnFrameTicks;
 static sceVu0FVECTOR         eff_kind1e_pos;        // bss 0x3a7740: EffKind1EReq's copy of the position
 static ROOM_GLOW_WRK         room_glow;             // bss 0x3a7870
 static int  lantern_effect_on;                      // sdata gp-0x5ac (EffLanternEffectEnable)
@@ -2116,6 +2117,7 @@ static void EffSealDoorBurnEdgeDraw(float t, int alpha, const SPRT_DAT *spr, con
 void EffSealDoorBurnInit(void)
 {
     memset(&SealDoorBurnCtrl, 0, sizeof(SealDoorBurnCtrl));    // EE 0x120
+    SealDoorBurnFrameTicks = 0;
     SealDoorBurnCtrl.Counter = 0;
     SealDoorBurnCtrl.LoadId = -1;
     SealDoorBurnCtrl.Status = 0;
@@ -2186,11 +2188,20 @@ void EffSealDoorBurnStep(void)
 {
     SEAL_DOOR_BURN_CTRL *pCtrl = &SealDoorBurnCtrl;
 
+    // Poll the load every tick, then advance the sequence in disc frames.
+    if (pCtrl->Status >= 2)
+    {
+        if (++SealDoorBurnFrameTicks < kGameTicksPerDiscFrame)
+            return;
+        SealDoorBurnFrameTicks = 0;
+    }
+
     switch (pCtrl->Status)
     {
     case 1:
         if (IsLoadEnd(pCtrl->LoadId) != 0)
         {
+            SealDoorBurnFrameTicks = 0;
             pCtrl->BurnRate = 0.0f;
             pCtrl->Status = 2;
             pCtrl->Counter = 0;

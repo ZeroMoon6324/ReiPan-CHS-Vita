@@ -47,9 +47,7 @@
 #include "sdk/libvu0.h"                 // sceVu0AddVector
 #include "sdk/scetypes.h"
 #include "system/os/sys_heap.h"         // GetSystemHeapWrkP
-#include "system/os/system.h"           // GetPALMode
-#include "system/pad/pad.h"             // pad_wrk
-#include "reipan/gameplay/reipan_haptic_cues.h"     // PC: what the rumble is for
+#include "reipan/io/reipan_haptics.h"    // ReiPan_HapticsSceneMotors
 
 // ──────────────────────────────────────────────────────────────────────
 // The records (FF2's types; FF3's changes noted). Each opens with its
@@ -591,6 +589,8 @@ static SCENE_FADE_MODEL_CTRL SceneFadeModelCtrl;    // sbss 0x373920
 static SINGLE_LINK_LIST      ScenePDeformCtrl;      // bss 0x3fced0
 static SCENE_ENE_AURA_CTRL   SceneEneAuraCtrl;      // sbss 0x373928
 static SCENE_VIBRATION_CTRL  SceneVibrationCtrl;    // sbss 0x373930
+static u_char SceneVibrationSmall;
+static u_char SceneVibrationBig;
 static SINGLE_LINK_LIST      SceneTorchCtrl;        // bss 0x3fcee0
 static SINGLE_LINK_LIST      SceneHazeCtrl;         // bss 0x3fcef0
 static SINGLE_LINK_LIST      SceneTexFrameCtrl;     // bss 0x3fcf00
@@ -710,6 +710,7 @@ static int  SceneEffectVibrationRegist(SCENE_EFFECT_VIBRATION2 *pVibration);
 static void SceneEffectVibrationCtrlExec(int NowFrame);
 static void SceneEffectVibrationExecPAL(int NowFrame);
 static void SceneEffectVibrationCountPAL(int NowFrame);
+static void SceneEffectVibrationApply(void);
 static void SceneTorchCtrlInit(void);
 static void SceneTorchCtrlAllDelete(void);
 static void SceneTorchCtrlExec(void);
@@ -771,6 +772,7 @@ void SceneEffectMain(SCENE_CTRL *sc, void *data)
             SceneEffectPDeformCtrlExec(NowFrame);
 
         SceneEffectCtrl.ExecutedFrame = NowFrame;
+        SceneEffectVibrationApply();
     }
 }
 
@@ -2106,6 +2108,8 @@ static void SceneEffectVibrationCtrlInit(void)
 {
     SceneVibrationCtrl.pDataTop = nullptr;
     SceneVibrationCtrl.pDataLast = nullptr;
+    SceneVibrationSmall = 0;
+    SceneVibrationBig = 0;
 }
 
 // FF3 0x00256630; FF2 SceneEffectVibrationCtrlAllDelete 0x0024f848.
@@ -2123,6 +2127,7 @@ static void SceneEffectVibrationCtrlAllDelete(void)
     }
 
     SceneEffectVibrationCtrlInit();
+    ReiPan_HapticsSceneMotors(0, 0);
 }
 
 // FF3 0x00256688; FF2 SceneEffectVibrationRegist 0x0024f8a8 (from MioPan;
@@ -2156,26 +2161,23 @@ static int SceneEffectVibrationRegist(SCENE_EFFECT_VIBRATION2 *pVibration)
     return 0;
 }
 
-// One frame's request to pad 0's motors (FF2 VibrateRequest1(0, 1) /
-// VibrateRequest2(0, Power)), inlined in FF3.
+// The motors for the currently displayed frame. Keep their output separate
+// from gameplay so scene cleanup can stop it immediately.
 
 static void SceneEffectVibrate(const SCENE_VIBRATION_DATA *pData)
 {
     if (pData->ActuaterNo == 0)
-    {
-        if (GetOptionWrk()->now.vibration != 0)
-            pad_wrk[0].vib_small_time = 1;
-    }
+        SceneVibrationSmall = 1;
     else
-    {
-        if (GetOptionWrk()->now.vibration != 0)
-        {
-            pad_wrk[0].vib_big_time = 1;
-            pad_wrk[0].vib_big_pow = pData->Power;
-        }
-    }
-    ReiPan_HapticCue(REIPAN_CUE_SCENE,          // PC: the small motor has no power
-                     pData->ActuaterNo == 0 ? 0.6f : (float)pData->Power / 255.0f);
+        SceneVibrationBig = (u_char)pData->Power;
+}
+
+static void SceneEffectVibrationApply(void)
+{
+    if (GetOptionWrk()->now.vibration != 0)
+        ReiPan_HapticsSceneMotors(SceneVibrationSmall, SceneVibrationBig);
+    else
+        ReiPan_HapticsSceneMotors(0, 0);
 }
 
 // Rumble while VibrateCount runs, rest while BlankCount runs, reload both
@@ -2188,6 +2190,8 @@ static void SceneEffectVibrationCtrlExec(int NowFrame)
     SCENE_VIBRATION_DATA *pData;
     short Now = (short)NowFrame;
 
+    SceneVibrationSmall = 0;
+    SceneVibrationBig = 0;
     for (pData = SceneVibrationCtrl.pDataTop; pData != nullptr; pData = pData->pNext)
     {
         if (Now < pData->StartFrame || Now >= pData->EndFrame)
@@ -2219,6 +2223,8 @@ static void SceneEffectVibrationExecPAL(int NowFrame)
     SCENE_VIBRATION_DATA *pData;
     short Now = (short)NowFrame;
 
+    SceneVibrationSmall = 0;
+    SceneVibrationBig = 0;
     for (pData = SceneVibrationCtrl.pDataTop; pData != nullptr; pData = pData->pNext)
     {
         if (Now < pData->StartFrame || Now >= pData->EndFrame)
@@ -2280,7 +2286,7 @@ static void SceneTorchCtrlExec(void)
 }
 
 // ──────────────────────────────────────────────────────────────────────
-// The movie-side entry: the script keyed on movie frames (x 1.2 on PAL);
+// The movie-side entry: the script keyed on decoded pictures;
 // only the requests and the vibration run, the counters per movie frame,
 // the motors once at the end.
 // FF3 0x00256a20; FF2 SceneMovieEffectMain 0x0024fca8.
@@ -2291,9 +2297,6 @@ void SceneMovieEffectMain(int frame, void *data)
 
     if (data != nullptr)
     {
-        if (GetPALMode() != 0)
-            frame = (int)((float)frame * 1.1999999f);
-
         for (i = SceneEffectCtrl.ExecutedFrame + 1; i <= frame; i++)
         {
             SceneEffectReq((short *)data, i);
@@ -2302,6 +2305,7 @@ void SceneMovieEffectMain(int frame, void *data)
         }
 
         SceneEffectVibrationExecPAL(frame);
+        SceneEffectVibrationApply();
 
         SceneEffectCtrl.ExecutedFrame = frame;
     }

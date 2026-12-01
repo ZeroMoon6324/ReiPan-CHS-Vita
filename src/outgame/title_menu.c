@@ -34,6 +34,8 @@
 #include "ingame/movie_room_menu/prg/movie_projecter.h"   // IsMoviePhase, MovieReq*
 #include "outgame/title_obj.h"             // TITLE_OBJ
 #include "outgame/title_room.h"            // PC: the room backdrop (TitleRoom*)
+#include "reipan/debug/reipan_assists.h"
+#include "reipan/debug/reipan_warp.h"
 #include "reipan/reipan_ui/reipan_rml_options.h"  // PC: the RmlUi options screen
 #include "reipan/io/reipan_input.h"
 #include "ingame/sound/snd_ctrl.h"
@@ -743,16 +745,20 @@ int one_Title_Menu(void)
             return 0;
         if (pos == 3 && ReiPan_RmlOptionsOpen(REIPAN_RML_OPTIONS_FROM_TITLE))  // PC
             return 0;
-        GetGPhaseCtrl()->SetNext(next[pos], 0);
+        // Unlock All opens the post-clear menu, which has its own difficulty selection.
+        const bool open_unlocked_menu = pos == 0 && ReiPan_AssistsUnlockAll() && ReiPan_WarpIdle();
+        if (open_unlocked_menu)
+            TitleMenuFlagSet();
+        GetGPhaseCtrl()->SetNext(open_unlocked_menu ? next[1] : next[pos], 0);
         TitleMenuDecide(pos);
-        if (pos != 0)
+        if (pos != 0 || open_unlocked_menu)
             BpPlayLabel(TitleLayoutHandle(), "next");
-        if (pos == 1)
+        if (pos == 1 || open_unlocked_menu)
             SndSeBankReleaseAfterPlay(SndSePlay(TITLE_SE_START, 100, 0x1000, 0, nullptr, 0),
                                       MENU_START_BD_BD, 1);
         else
             SndSePlay(TITLE_SE_OK, 100, 0x1000, 0, nullptr, 0);
-        // New game keeps the bank for its own OK, load game frees it after its SE.
+        // The title difficulty page keeps the bank for its own OK.
         if ((u_int)pos > 1)
             SndSeBankRelease(MENU_START_BD_BD, 0);
         return 1;
