@@ -323,6 +323,7 @@ AnimeCodeManagerGame::AnimeCodeManagerGame()
     speed = 0.0f;
     start = 0;
     blend = 0;
+    pending_frame_over_reset = 0;
     for (int i = 0; i <= 3; i++)
         flag[i] = 0;
 }
@@ -338,6 +339,7 @@ void AnimeCodeManagerGame::Start(int no, int start, int skip, int blend, float t
     this->time  = time;
     this->speed = speed;
     this->blend = blend;
+    pending_frame_over_reset = 1;
     AnimeCodeManager::Start(no, skip);
     this->blend = 0;
 }
@@ -397,6 +399,13 @@ void AnimeCodeInterpretorGame::Frame(const u_short *op)
     MOT_CTRL *ctrl = mot->GetBoneMotion();
     if (ctrl == nullptr)
         return;
+
+    // A new script must not inherit the previous script's motion overrun.
+    // Keep later frame opcodes in this same script continuous.
+    if (s->pending_frame_over_reset != 0) {
+        ctrl->frame_over = 0.0f;
+        s->pending_frame_over_reset = 0;
+    }
 
     if (blend != 0) {
         if (ctrl->blend == 0)

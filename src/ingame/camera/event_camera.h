@@ -109,7 +109,7 @@ static_assert(offsetof(EVENT_CAMERA_CTRL, EventMargin) == 0x58, "EVENT_CAMERA_CT
 struct VCI_CAMERA_CTRL
 {
     /* 0x0 */ u_int *pDataTop;
-    /* 0x4 */ int    NowFrame;
+    /* 0x4 */ float  NowFrame;
 };
 static_assert(offsetof(VCI_CAMERA_CTRL, pDataTop) == 0x0, "VCI_CAMERA_CTRL.pDataTop");
 

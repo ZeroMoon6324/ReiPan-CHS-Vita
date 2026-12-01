@@ -791,7 +791,7 @@ void EJobC02(ENEALG_WRK *alg)
     {
     case 0:
         ene_job_jump[alg->idx] = EaGetU16(alg);
-        alg->wait_time = 1.0f;
+        alg->wait_time = 1.0f / GetFrameTimeScale();
         alg->pos_no++;
         break;
     case 1:
@@ -800,7 +800,7 @@ void EJobC02(ENEALG_WRK *alg)
         alg->wait_time = 0.0f;
         break;
     case 2:
-        alg->wait_time = 1.0f;
+        alg->wait_time = 1.0f / GetFrameTimeScale();
         break;
     }
 }
@@ -2360,8 +2360,8 @@ void EJobM02(ENEALG_WRK *alg)
 //   10    as 2, at the player's height;
 //   else  no move.
 // Then an SE (kind 8 its own). With hide_lo != 0 it stays hidden (alpha_a 0,
-// flags 0x100000: not a target) for hide_lo..hide_hi frames (random
-// between, not PAL-scaled); the second step brings it back.
+// flags 0x100000: not a target) for hide_lo..hide_hi original frames (random
+// between); the second step brings it back.
 // FF3 0x0018e548
 
 void EJobM03(ENEALG_WRK *alg)
@@ -2504,7 +2504,7 @@ void EJobM03(ENEALG_WRK *alg)
     else
         t = (u_int)(int)((float)hide_lo + (float)(hide_hi - hide_lo) * EaRand01()) & 0xff;
     alg->pos_no++;
-    alg->wait_time = (float)t;
+    alg->wait_time = (float)t / GetFrameTimeScale();
 }
 
 // 0x74  turn anime <u8 right> <u8 left> <u16 start>: the anime for the side

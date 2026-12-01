@@ -27,7 +27,7 @@
 #include "system/eeiop/cddat.h"         // GetFileSize
 #include "system/os/eecdvd.h"           // LoadReq, IsLoadEnd
 #include "system/os/sys_heap.h"         // GetSystemHeapWrkP
-#include "system/os/system.h"           // GetPALMode
+#include "system/os/system.h"           // GetFrameTimeScale, GetPALMode
 #include "system/pad/pad_ctrl.h"        // CheckPad*PlaySe, pad_key
 #include "ingame/story_menu.h"  // IsLockTblOn, IsLockTblCnt
 #include "ingame/item/prg/item.h"      // ItemGetCnt
@@ -446,6 +446,8 @@ void PHOTO_MODE_WRK::DrawNearEnemy(float x, float y, int alpha)
 
 void PHOTO_MODE_WRK::ZoomCtrl()
 {
+    const float zoom_step = 0.03f * GetFrameTimeScale();
+
     if (lens.GetFunc(LENS_FUNC_ZOOM) == 0)
     {
         zoom = 1.0f;
@@ -454,13 +456,13 @@ void PHOTO_MODE_WRK::ZoomCtrl()
 
     if (CheckPadNowPlaySe(pad_key[PAD_KEY_ZOOM_IN], -1, 0))
     {
-        zoom += 0.03f;
+        zoom += zoom_step;
         if (zoom > 1.3f)
             zoom = 1.3f;
     }
     else if (CheckPadNowPlaySe(pad_key[PAD_KEY_ZOOM_OUT], -1, 0))
     {
-        zoom -= 0.03f;
+        zoom -= zoom_step;
         if (zoom < 0.7f)
             zoom = 0.7f;
     }

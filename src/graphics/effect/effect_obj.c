@@ -553,9 +553,11 @@ void EffOthCandleFlameFlareUpReq(void *eff)
 // EffectZSort's kind 0x14: a one-frame request ends, else the flame steps.
 // FF2 set fw[0] = 1 and ran SubCandleFlame (step and draw); FF3 only steps
 // here and draws from MapEffDrawFire (EffCandleFireDraw).
+// The original-frame clock and flicker sample are shared by every candle in
+// that pass. Reset requests are still checked on every logic tick.
 // FF3 0x00163090; FF2 SetFire (effect_oth.c).
 
-void SetFire(EFFECT_CONT *ec)
+void SetFire(EFFECT_CONT *ec, int advance_clock, int update_random)
 {
     if (ec == nullptr || ec->dat.uc8[0] != 0x14)
         return;
@@ -565,7 +567,7 @@ void SetFire(EFFECT_CONT *ec)
         ResetEffects(ec);
         return;
     }
-    SubCandleFlameStep(ec);
+    SubCandleFlameStep(ec, advance_clock, update_random);
 }
 
 // MapEffDrawFire's callback: draw the flame unless the frame hides effects.
@@ -1359,7 +1361,7 @@ void SubCandleFlameDraw(EFFECT_CONT *ec)
 // FF3 0x002b1d88; FF2 SubCandleFlame's flow switch (MioPan effect_oth.c:2046).
 // callcheck: rand (EffRand01: ReiPan_Rand)
 
-void SubCandleFlameStep(EFFECT_CONT *ec)
+void SubCandleFlameStep(EFFECT_CONT *ec, int advance_clock, int update_random)
 {
     int lo = 5;
     int hi = 13;
@@ -1372,11 +1374,15 @@ void SubCandleFlameStep(EFFECT_CONT *ec)
     }
     if (eff_wrk.stop_flg == 0)
     {
-        ec->cnt++;
-        if (ec->max == 1)
-            ec->a = (u_char)(lo + (int)((float)(hi - lo) * EffRand01()));  // rdata 0x36e1ec
-        else
-            ec->a = (u_char)((int)(EffRand01() * 8.0f) + 5);              // rdata 0x36e1f0
+        if (advance_clock)
+            ec->cnt++;
+        if (update_random)
+        {
+            if (ec->max == 1)
+                ec->a = (u_char)(lo + (int)((float)(hi - lo) * EffRand01()));  // rdata 0x36e1ec
+            else
+                ec->a = (u_char)((int)(EffRand01() * 8.0f) + 5);              // rdata 0x36e1f0
+        }
     }
 
     switch (ec->flow)
@@ -1417,9 +1423,12 @@ void SubCandleFlameStep(EFFECT_CONT *ec)
             if (ec->flow == 7)
                 ec->flow = 4;
         }
-        ec->in++;
-        if (ec->in >= 20)
-            ec->in = 0;
+        if (advance_clock)
+        {
+            ec->in++;
+            if (ec->in >= 20)
+                ec->in = 0;
+        }
         break;
     case 5:
         if (ec->cnt >= 2)

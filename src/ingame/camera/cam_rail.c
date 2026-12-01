@@ -34,6 +34,7 @@
 #include "system/eeiop/cddat.h"         // GetFileSize
 #include "system/os/eecdvd.h"           // LoadReq
 #include "system/os/sys_heap.h"         // GetSystemHeapWrkP
+#include "system/os/system.h"           // GetFrameTimeScale
 #include "system/pad/pad.h"             // pad_wrk
 #include "system/pad/pad_ctrl.h"        // CheckPadNowPlaySe
 
@@ -1149,9 +1150,8 @@ void CamRailStart(int area, int type)
 }
 
 // ──────────────────────────────────────────────────────────────────────
-// The rail camera's frame: follow the rail (or keep the lock), the added
-// distance eased 0.3 toward its target, the fov, the target, then the
-// gra3d camera.
+// The rail camera's frame: follow the rail (or keep the lock), ease the added
+// distance by 0.3 per original frame, then set fov, target and the gra3d camera.
 // FF3 0x00139cd8.
 
 void CamRailMain(void)
@@ -1185,7 +1185,8 @@ void CamRailMain(void)
     {
         CamRailDistCtrl(cam_rail.cam, row);
     }
-    cam_rail.dist = CamStepTo(cam_rail.dist_tgt, cam_rail.dist, 0.3f);  /* rdata 0x36bc10 */
+    cam_rail.dist = CamStepTo(cam_rail.dist_tgt, cam_rail.dist,
+                              0.3f * GetFrameTimeScale());  /* rdata 0x36bc10 */
     fov = CamRailFovStep(row);
     CamRailFrame(fov, row, tgt, cam_rail.cam);
 

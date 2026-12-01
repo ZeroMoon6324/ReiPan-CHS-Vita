@@ -30,6 +30,7 @@
 #include "ingame/candle_ctrl.h"                 // GetCandleControl
 #include "ingame/plyr/player.h"                 // PlyrGetCurWrk, PLYR_FLG_800000
 #include "ingame/movie_room_menu/prg/movie_projecter.h"     // IsMoviePhase
+#include "system/os/system.h"                   // kGameTicksPerDiscFrame
 
 // ──────────────────────────────────────────────────────────────────────
 // Data
@@ -70,6 +71,7 @@ static EFFECT_CONT efcntm_cnt[EFFECT_MODEL_NUM];    // bss 0x396c50
 
 static int effect_control_count[3];     // bss 0x398850: EffectControl calls per pass, cleared every frame
 static int effect_zsort[EFFECT_MODEL_NUM];  // bss 0x398860: EffectZSort's slot order
+static int effect_zsort_fire_phase;
 
 static u_int screen_effect_no;          // sbss gp-0x5dc: EffectSetScreenEffectNo
 
@@ -103,6 +105,7 @@ static inline void EffPosCopy(EFFECT_CONT *ec, const float *pos)
 // FF3 0x00156e08
 void InitEffects(void)
 {
+    effect_zsort_fire_phase = kGameTicksPerDiscFrame - 1;
     eff_wrk.monochro_mode = 0;
     eff_wrk.disp_flg = 1;
     eff_wrk._1c = 0x55;
@@ -825,6 +828,8 @@ void ResetEffects(void *eff)
 static void EffectZSort(int PDeformBlurFlg)
 {
     static const sceVu0FVECTOR origin = { 0.0f, 0.0f, 0.0f, 1.0f };    // rdata 0x329500
+    int advance_fire_clock;
+    int update_fire_random;
     sceVu0IVECTOR ivec;
     sceVu0FVECTOR vpos;
     sceVu0FMATRIX wlm;
@@ -836,6 +841,16 @@ static void EffectZSort(int PDeformBlurFlg)
     int i;
     int j;
     int n;
+
+    advance_fire_clock = 0;
+    update_fire_random = 0;
+    if (eff_wrk.stop_flg == 0
+        && ++effect_zsort_fire_phase >= kGameTicksPerDiscFrame)
+    {
+        effect_zsort_fire_phase = 0;
+        advance_fire_clock = 1;
+        update_fire_random = 1;
+    }
 
     cam = gra3dGetCamera();
     ecm = EffectGetModelCont(0);
@@ -890,7 +905,7 @@ static void EffectZSort(int PDeformBlurFlg)
             SetHalo(ec);
             break;
         case 0x14:
-            SetFire(ec);
+            SetFire(ec, advance_fire_clock, update_fire_random);
             break;
         case 0x16:
         case 0x1f:

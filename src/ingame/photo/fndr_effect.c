@@ -44,6 +44,7 @@ static const u_char photo180_base_col[4] = { 0xa7, 0x88, 0x45, 0x4d };
 
 // data 0x3273c0: the charge display PhotoWrk1e8Draw fills each draw.
 static PHOTO_CHARGE_DISP photo_charge_disp;
+static float photo_charge_drain_remainder[2];
 
 // ══════════════════════════════════════════════════════════════════════
 // +0x288: the pulse-in panel
@@ -390,6 +391,8 @@ void PHOTO_WRK_1E8::Init()
     fade.val    = 0;
     fade.delta  = 0;
     flash       = 0.0f;
+    photo_charge_drain_remainder[0] = 0.0f;
+    photo_charge_drain_remainder[1] = 0.0f;
 }
 
 // ──────────────────────────────────────────────────────────────────────
@@ -401,6 +404,8 @@ void PHOTO_WRK_1E8::Reset()
     se_id     = -1;
     disp      = 0.0f;
     disp_hold = 0.0f;
+    photo_charge_drain_remainder[0] = 0.0f;
+    photo_charge_drain_remainder[1] = 0.0f;
 }
 
 // ──────────────────────────────────────────────────────────────────────
@@ -533,17 +538,23 @@ void PHOTO_WRK_1E8::Add(float dist_rate, float rad_rate, float step_rate, float 
 
 void PHOTO_WRK_1E8::Drain(u_char chr)
 {
-    u_int sub;
+    int   sub;
+    float drain;
+    int   charge_index = (mode != 0) ? 1 : 0;
 
     (void)chr;
     if (EneAnyDmgReactBig() != 0)
         return;
 
-    sub = (u_int)(int)((float)PlyrGetChargeDrain() * GetFrameTimeScale()) & 0xff;
+    // Retain fractional NTSC 60 Hz drain so its total matches the 30 Hz rate.
+    drain = (float)PlyrGetChargeDrain() * GetFrameTimeScale()
+          + photo_charge_drain_remainder[charge_index];
+    sub = (int)drain;
+    photo_charge_drain_remainder[charge_index] = drain - (float)sub;
     if (mode == 0)
-        charge = (charge <= (int)sub) ? 0 : charge - (int)sub;
+        charge = (charge <= sub) ? 0 : charge - sub;
     else
-        charge2 = (charge2 <= (int)sub) ? 0 : charge2 - (int)sub;
+        charge2 = (charge2 <= sub) ? 0 : charge2 - sub;
 }
 
 // ──────────────────────────────────────────────────────────────────────

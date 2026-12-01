@@ -36,6 +36,7 @@
 #include "ingame/ingame_wrk.h"                  // ingame_wrk
 #include "ingame/plyr/player.h"                 // PLYR_WRK, PLYR_FLG_800000
 #include "graphics/graph3d/gra3d.h"             // camera, fog
+#include "system/os/system.h"                   // GetFrameTimeScale
 
 #include <math.h>                               // sqrtf
 #include <string.h>                             // memcpy
@@ -82,7 +83,7 @@ static MAP_FOG_DAT MapFogDat[3] =
 /* bss 0x37fd18 */ static int    MapFogLastFloor;
 /* bss 0x37fd20 */ static float  MapFogBfoCam[4];   // last frame's camera position
 /* bss 0x37fd30 */ static int    MapFogFrame;       // interpolation length
-/* bss 0x37fd34 */ static int    MapFogNowFrame;    // frames done so far
+/* bss 0x37fd34 */ static float  MapFogNowFrame;    // original frames done so far
 /* bss 0x37fd38 */ static float *MapFogRect;        // corners of the rectangle the fog came from
 
 // FF3 0x00118900
@@ -119,26 +120,27 @@ static void MapFogCopyAreaDat(MAP_FOG_DAT *dst, const MAP_FOG_DAT *src)
 void MapFogAnimStart(int frame)
 {
     MapFogFrame    = frame;
-    MapFogNowFrame = 0;
+    MapFogNowFrame = 0.0f;
     MapFogFlg     |= MAPFOG_F_ANIM;
 
     MapFogDat[0] = MapFogDat[2];
 }
 
 // FF3 0x001189a0
-// One step of the walk from MapFogDat[0] to MapFogDat[1]; the last step
-// copies MapFogDat[1] whole.
+// One original-frame-scaled step of the walk from MapFogDat[0] to MapFogDat[1];
+// the last step copies MapFogDat[1] whole.
 void MapFogAnim(void)
 {
     MAP_FOG_DAT *now = &MapFogDat[2];
     MAP_FOG_DAT *st  = &MapFogDat[0];
     MAP_FOG_DAT *en  = &MapFogDat[1];
     float        wf;
+    const float  frame_step = GetFrameTimeScale();
 
-    if (MapFogNowFrame + 1 < MapFogFrame)
+    if (MapFogNowFrame + frame_step < (float)MapFogFrame)
     {
         wf = (float)MapFogNowFrame / (float)MapFogFrame;
-        MapFogNowFrame++;
+        MapFogNowFrame += frame_step;
 
         now->near_ = (en->near_ - st->near_) * wf + st->near_;
         now->far_  = (en->far_ - st->far_) * wf + st->far_;
@@ -381,7 +383,7 @@ void MapFogReset(void)
     MapFogFlg       = 0;
     MapFogLastFloor = -1;
     MapFogFrame     = 0;
-    MapFogNowFrame  = 0;
+    MapFogNowFrame  = 0.0f;
     MapFogRect      = nullptr;
     MapFogLastArea  = -1;
 }

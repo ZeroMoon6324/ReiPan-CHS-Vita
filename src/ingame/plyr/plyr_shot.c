@@ -49,7 +49,7 @@
 #include "reipan/gameplay/reipan_haptic_cues.h"     // PC: the Camera Obscura in the triggers
 #include "sdk/libcdvd.h"                // sceCdCLOCK, sceCdReadClock
 #include "sdk/libscf.h"                 // sceScfGetLocalTimefromRTC
-#include "system/os/system.h"           // GetPALMode
+#include "system/os/system.h"           // GetFrameTimeScale, GetPALMode, kGameTicksPerDiscFrame
 
 static void PlyrShotScore(char lens);
 static void PlyrShotScoreEne(ENE_WRK *ene, char lens);

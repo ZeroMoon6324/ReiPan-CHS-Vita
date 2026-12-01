@@ -136,6 +136,8 @@ static const int plyr_acs_base[PLYR_NUM] = { 9, 13, 17 };
 static float plyr_crawl_se_dist;        /* sdata 0x371cb0 (gp-0x1840) */
 static float plyr_stick_angle = -1.0f;  /* sdata 0x371d80 (gp-0x1770) */
 static int   plyr_mdl_step_old;         /* sbss 0x373844 (gp+0x354): PlyrMoveSpeedCtrl's model step; no reader in the ROM */
+static float plyr_walk_stop_pending_time;
+static u_char plyr_walk_stop_pending_anime = 0xff;
 
 // ══════════════════════════════════════════════════════════════════════
 // The ladder (mode 5)
@@ -2123,16 +2125,32 @@ int PlyrMoveSpeedCtrl(float angle)
     u_long    f2;
     u_long    spd = 0;
     int       run = 0;
+    int       movement_input = angle != 10.0f;
+    int       anime_stop_flag = 0;
+    int       old_walk_speed;
+    int       consume_pending_stop = 0;
     u_char    a;
 
-    (void)angle;
     // FF3: the model's vtable +0x60 (CharPlayerModel 0x146640)
     step = static_cast<CharModel *>(ingame_wrk.plyr_wrk->mdl)->GetWalkStep();
     plyr = ingame_wrk.plyr_wrk;
+    old_walk_speed = (plyr->flags2 & 0xf) == 2;
+    if (old_walk_speed)
+        anime_stop_flag = static_cast<GameAnimeModel *>(plyr->mdl)->GetAnimeFlag(0);
+
+    if (plyr_walk_stop_pending_time > 0.0f
+        && (!old_walk_speed || plyr->anime_no != plyr_walk_stop_pending_anime
+            || (plyr->flags2 & 0x1c0) != 0 || (plyr->flags2 & 0x3c00000) != 0))
+    {
+        plyr_walk_stop_pending_time = 0.0f;
+        plyr_walk_stop_pending_anime = 0xff;
+    }
 
     if (IsLockTblOn(3))
     {
         ingame_wrk.plyr_wrk->flags2 &= ~(u_long)0xf;
+        plyr_walk_stop_pending_time = 0.0f;
+        plyr_walk_stop_pending_anime = 0xff;
         plyr_mdl_step_old = step;
         return 0;
     }
@@ -2140,6 +2158,7 @@ int PlyrMoveSpeedCtrl(float angle)
     if (CheckPadNowPlaySe(pad_key[PAD_KEY_02], -1, 0) && IsLockTblOn(5) == 0
         && (ingame_wrk.plyr_wrk->flags2 & 0x3c00000) == 0)
     {
+        movement_input = 1;
         f2  = ingame_wrk.plyr_wrk->flags2;
         run = 1;
         spd = 1;
@@ -2154,6 +2173,7 @@ int PlyrMoveSpeedCtrl(float angle)
     else if (PlyrGetMashInput() != 0
              || ((ingame_wrk.plyr_wrk->flags2 & 0x3c00000) != 0 && CheckPadNowPlaySe(pad_key[PAD_KEY_02], -1, 0)))
     {
+        movement_input = 1;
         f2  = ingame_wrk.plyr_wrk->flags2;
         spd = 2;
         if ((f2 & 0x3f0) == 0)
@@ -2175,9 +2195,56 @@ int PlyrMoveSpeedCtrl(float angle)
         {
             a = plyr->anime_no;
             if (a != 0xb && a != 5 && a != 0x10 && a != 0x91)
-                spd = (static_cast<GameAnimeModel *>(ingame_wrk.plyr_wrk->mdl)->GetAnimeFlag(0) != 0) ? 0 : 2;
+                spd = (anime_stop_flag != 0) ? 0 : 2;
         }
     }
+
+    // A script stop flag lasts one game tick. At 60 Hz it can arrive near the
+    // release edge and be cleared before the next neutral read. Keep that cue
+    // for at most one original disc frame, and consume it only if the player
+    // releases movement during that interval. Held movement still follows
+    // the normal script flags and speed selection.
+    if (kGameTicksPerDiscFrame > 1 && old_walk_speed
+        && (plyr->flags2 & 0x1c0) == 0 && (plyr->flags2 & 0x3c00000) == 0)
+    {
+        if (movement_input && spd == 2)
+        {
+            if (anime_stop_flag != 0)
+            {
+                plyr_walk_stop_pending_time = 1.0f;
+                plyr_walk_stop_pending_anime = plyr->anime_no;
+            }
+            else if (plyr_walk_stop_pending_time > 0.0f)
+            {
+                plyr_walk_stop_pending_time -= GetFrameTimeScale();
+                if (plyr_walk_stop_pending_time <= 0.0f)
+                {
+                    plyr_walk_stop_pending_time = 0.0f;
+                    plyr_walk_stop_pending_anime = 0xff;
+                }
+            }
+        }
+        else if (!movement_input && spd == 2 && plyr_walk_stop_pending_time > 0.0f
+                 && plyr->anime_no == plyr_walk_stop_pending_anime)
+        {
+            consume_pending_stop = 1;
+            plyr_walk_stop_pending_time = 0.0f;
+            plyr_walk_stop_pending_anime = 0xff;
+        }
+        else
+        {
+            plyr_walk_stop_pending_time = 0.0f;
+            plyr_walk_stop_pending_anime = 0xff;
+        }
+    }
+    else
+    {
+        plyr_walk_stop_pending_time = 0.0f;
+        plyr_walk_stop_pending_anime = 0xff;
+    }
+
+    if (consume_pending_stop)
+        spd = 0;
 
     f2 = ingame_wrk.plyr_wrk->flags2;
     if ((f2 & 0x3c00000) != 0 && (f2 & 0x400) != 0)

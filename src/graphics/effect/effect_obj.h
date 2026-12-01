@@ -1058,7 +1058,7 @@ void  EffCandleFreaDraw(float scale, float h, float *pos, int Depth, int R, int 
 void  EffCandleFlameOneDraw(float scale, float *pos, int R, int G, int B, int Alpha, int cnt);     // FF3 0x00163e50: one candle flame, flicker row cnt (also IgEffectTourouFreaModelDrawSub)
 void  EffBlueFireFreaDraw(float scale, float h, float *pos, int Depth, int R, int G, int B, int Alpha);  // FF3 0x001629b8: the blue flame's flare, a 7 x 7 grid (SubCandleFlameDraw)
 void  SubCandleFlameDraw(EFFECT_CONT *ec);      // FF3 0x002b1420: kind 0x14's draw (EffCandleFireDraw)
-void  SubCandleFlameStep(EFFECT_CONT *ec);      // FF3 0x002b1d88: kind 0x14's clock (SetFire)
+void  SubCandleFlameStep(EFFECT_CONT *ec, int advance_clock, int update_random); // FF3 0x002b1d88: kind 0x14's clock (SetFire)
 int   EffLanternReq(int no, int area);  // FF3 0x00167e28: kind 600, the floating lanterns of area 0x29 / 0x2b / 0x2c; 1 when made
 void  EffLanternCut(int no);            // FF3 0x00167fa8: -1: all
 void *EffKind1DMapReq(float *pos, int no);  // FF3 0x0016f970: SetEffects(0x1d, 2, pos, ...): kinds 500..502 (no 0..2)
@@ -1093,7 +1093,7 @@ void EffRoomGlowSet(u_char r, u_char g, u_char b, u_char alpha, u_char boost);  
 void  EffectObjOthInit(void);                   // FF3 0x001622d0: InitEffects (FF2 InitEffectOth's tail: many candle load, thunder, seal door burn)
 void  InitEffectObjEF(void);                    // FF3 0x001622f8: InitEffectsEF (FF2 InitEffectOthEF's tail: many candle load main, seal door burn step)
 void  InitEffectObj(void);                      // FF3 0x00162318: EffectsReleaseAll
-void  SetFire(EFFECT_CONT *ec);                 // FF3 0x00163090: kind 0x14
+void  SetFire(EFFECT_CONT *ec, int advance_clock, int update_random); // FF3 0x00163090: kind 0x14
 void  SetManyCandle(EFFECT_CONT *ec);           // FF3 0x00163410: kind 0x1c
 void  SetHalo(EFFECT_CONT *ec);                 // FF3 0x00164100: kind 0x13
 void  EffectThunderLightExec(void);             // FF3 0x001645c8: EffectInPhoto

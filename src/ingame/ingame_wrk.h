@@ -125,6 +125,7 @@ public:
     /* 0x40 */ int   start;             // frame offset passed with each motion start
     /* 0x44 */ int   blend;             // set only during AnimeCodeManagerGame::Start: the first frame opcode blends in
     /* 0x48 */ int   flag[4];           // set by command opcodes of type 5, cleared every Step
+    int pending_frame_over_reset;       // host-only: consumed by the first motion frame after Start
 };
 // (GCC places time in AnimeCodeManager's host tail padding, MSVC after it.)
 static_assert(offsetof(AnimeCodeManagerGame, time) >= offsetof(AnimeCodeManager, scr_no) + sizeof(int), "AnimeCodeManagerGame.time follows AnimeCodeManager");

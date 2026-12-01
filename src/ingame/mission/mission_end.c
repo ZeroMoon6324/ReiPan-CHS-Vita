@@ -438,7 +438,8 @@ static int MissionEndDrawTime(const B2D_HOOK_ARGS *args)
     SetCurColorPacked((u_int)args->t3);
     pos[0] += (float)xy[0];
     pos[1] += (float)xy[1];
-    PlayTimeToHms(hms, (u_int)wrk->time);
+    // Mission time is counted in game ticks, while the formatter expects disc frames.
+    PlayTimeToHms(hms, (u_int)(wrk->time / kGameTicksPerDiscFrame));
     StartMenuDrawTime(hms, pos, (int)args->stack[2], 1);
     SetDefaultGsDrawState();
     return 0;

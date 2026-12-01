@@ -40,6 +40,7 @@
 #include "graphics/scene/scene_dat.h"   // ScenePlayCtrlGet, SceneCtrlRelease, SceneMdlNameSet, SceneMapObjShow
 #include "graphics/scene/scene_effect.h"    // SceneEffectInit, SceneEffectMain, SceneEffectLenzFlare*
 #include "ingame/char_model.h"          // CharPlayerModel
+#include "system/os/system.h"           // GetFrameTimeScale
 #include "ingame/enemy/enemy.h"         // EneAuraDatGet
 #include "ingame/ingame.h"              // IngameMdlResetAll, IngameSndListenerSet
 #include "ingame/ingame_wrk.h"          // ingame_wrk
@@ -928,18 +929,19 @@ static void SceneDrawManMdl(SCN_MDL *m)
 
     ENE_AURA_DAT *aura = EneAuraDatGet(nullptr, m->aura_type);
     float         s;
+    const float   frame_scale = GetFrameTimeScale();
 
     EneAuraFrameBegin();
     mdl->DrawMdl();
     EneAuraFrameEnd(aura);
     s = Vu0Sinf((m->aura_wave * 3.1415927f) / 180.0f);     // sdata 0x3720f8 / 0x3720fc
     EneAuraDraw(aura, (u_char)(int)((float)m->aura_amp * s + (float)m->aura_alpha), m->aura_phase);
-    m->aura_phase += m->aura_speed;
+    m->aura_phase += m->aura_speed * frame_scale;
     if (m->aura_phase > 360.0f)         // sdata 0x372100
     {
         m->aura_phase -= 360.0f;
     }
-    m->aura_wave += m->aura_wave_speed;
+    m->aura_wave += m->aura_wave_speed * frame_scale;
     if (m->aura_wave > 360.0f)
     {
         m->aura_wave -= 360.0f;

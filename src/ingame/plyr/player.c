@@ -106,7 +106,8 @@ static u_char  mvib_degree;             // sbss 0x373810: pulse strength
 static u_char  mvib_pow;                // sdata 0x371b2c: PlyrVibCtrlBig's power
 static u_char  mash_dir = 0xff;         // sdata 0x371ae4: stick direction last counted (PlyrMashStep)
 static u_char  plyr_equip_lv[PLYR_EQUIP_NUM];   // sbss 0x373820 (gp+0x330): PlyrGetEquipLv
-static float   plyr_flash_wait;         // sbss 0x37381c (gp+0x32c): the flash fires when <= 0 (PlyrFlashIsReady)
+static float   plyr_flash_wait;         // sbss 0x37381c (gp+0x32c): original-frame flash cooldown
+static int     plyr_hold_damage_ticks;  // game ticks toward the next original-frame damage pulse
 static int     plyr_door_anime;         // sbss 0x37380c (gp+0x31c): the anime DoorMotionIsEnd waits for (PlyrDoorStart)
 static OPTION_WRK *plyr_opt;            // sdata 0x372a04: GetOptionWrk, fetched once (PlyrNormalCtrl)
 
@@ -539,6 +540,8 @@ void PlyrDamageCtrl(void)
                 ingame_wrk.plyr_wrk->status = 4;
                 ingame_wrk.plyr_wrk->status_time = ene->hold_pow / GetFrameTimeScale();
             }
+            if (ingame_wrk.plyr_wrk->dmg_type == 3)
+                plyr_hold_damage_ticks = 0;
             PlyrSetMode(PLYR_MODE_DMG3, nullptr);
             ingame_wrk.plyr_wrk->flags |= PLYR_FLG_20000;
             SetPlyrAnime(plyr_hold_anime[PLYR_HOLD_LOOP][ingame_wrk.plyr_wrk->_147], 0, 0xff, 0xff, 1, 0.0f);
@@ -548,6 +551,7 @@ void PlyrDamageCtrl(void)
 
         case 11:
             EneStepReset(ene, 7);
+            plyr_hold_damage_ticks = 0;
             PlyrSetMode(PLYR_MODE_DMG3, nullptr);
             ingame_wrk.plyr_wrk->flags |= PLYR_FLG_20000;
             PlyrSePlay(ingame_wrk.plyr_wrk, 2, 100, 0x1000);
@@ -583,14 +587,22 @@ void PlyrDamageCtrl(void)
             }
             if (ingame_wrk.plyr_wrk->dmg_time <= 0.0f)
             {
-                PlyrDamage(ingame_wrk.plyr_wrk, (int)((float)ene->dat->atk * PlyrGaugeDmgRate(disp)));
+                const bool damage_tick = ++plyr_hold_damage_ticks == kGameTicksPerDiscFrame;
+                if (damage_tick)
+                {
+                    plyr_hold_damage_ticks = 0;
+                    PlyrDamage(plyr, (int)((float)ene->dat->atk * PlyrGaugeDmgRate(disp)));
+                }
                 mash = PlyrMashStep();
                 if ((ene->flags & 0x4000) != 0 && ene->hold_pow > 0.0f)
                 {
                     if (mash != 0 && (int)ene->hold_pow > 22)
                         ene->hold_pow -= PlyrGaugeDmgRate(disp) * 3.0f;
-                    VibrateRequest1(0, 1);
-                    ReiPan_HapticCue(REIPAN_CUE_HELD, 1.0f);    // PC
+                    if (damage_tick)
+                    {
+                        VibrateRequest1(0, 1);
+                        ReiPan_HapticCue(REIPAN_CUE_HELD, 1.0f);    // PC
+                    }
                 }
                 if ((int)ene->hold_pow > 20)
                     CallDeform2(0, 0, (int)ene->hold_pow, 7, 0xd);
@@ -1510,6 +1522,7 @@ void PlyrModeInit(void)
 {
     memset(plyr_equip_lv, 0, PLYR_EQUIP_NUM);
     plyr_flash_wait = 0.0f;
+    plyr_hold_damage_ticks = 0;
     PlyrFlashNumInit();
 }
 
@@ -3561,8 +3574,8 @@ int PlyrCamInput(void)
 }
 
 // Per frame (PlayerMain): outside statuses 1 / 3 / 4 and lock 3, the flash
-// wait runs down; player 0 flashes (free in mode 0 or with the camera up),
-// player 1 uses the camera, player 2 enters / leaves mode 10 (cancel leaves).
+// the original-frame cooldown runs down; player 0 flashes (free in mode 0 or
+// with the camera up), player 1 uses the camera, player 2 enters / leaves mode 10.
 // FF3 0x00237570
 
 void PlyrActionCtrl(void)
@@ -3574,7 +3587,7 @@ void PlyrActionCtrl(void)
     if (st == 1 || st == 3 || st == 4 || IsLockTblOn(3))
         return;
 
-    t = plyr_flash_wait - 1.0f;
+    t = plyr_flash_wait - GetFrameTimeScale();
     plyr_flash_wait = (t < 0.0f) ? 0.0f : t;
 
     switch (PlyrGetCurNo())

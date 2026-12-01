@@ -7,6 +7,7 @@
 #include "reipan_haptics.h"
 #include "reipan_paths.h"
 #include "../os/reipan_host.h"
+#include "system/os/system.h"           // GetFrameTimeScale
 
 #include <SDL3/SDL_events.h>
 #include <SDL3/SDL_gamepad.h>
@@ -418,6 +419,7 @@ static int OpenGamepad(void)
 static void AdvanceStickRamps(void)
 {
     const bool *keys = SDL_GetKeyboardState(0);
+    const float frame_scale = GetFrameTimeScale();
     int         i;
 
     for (i = 0; i < REIPAN_PAD_STICK_COUNT; i++)
@@ -430,7 +432,7 @@ static void AdvanceStickRamps(void)
 
         if (b->ramp_frames > 1)
         {
-            step = 1.0f / (float)b->ramp_frames;
+            step = frame_scale / (float)b->ramp_frames;
         }
         else
         {

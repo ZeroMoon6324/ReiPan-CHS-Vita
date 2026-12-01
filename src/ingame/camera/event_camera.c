@@ -35,6 +35,7 @@
 #include "ingame/plyr/player.h"         // GetPlyrAreaNo
 #include "reipan/reipan_memory.h"       // PC: ReiPan_GetHostPointer
 #include "sdk/libvu0.h"
+#include "system/os/system.h"           // GetFrameTimeScale
 
 // The default eye (0, 0, -5000) and fov installed by EventCameraInitCtrl
 // (.lit4 0x370208 / 0x37020c).
@@ -53,10 +54,10 @@
 /* sbss gp-0x448 */ static u_char event_camera_chg_flg;
 
 static void  EventCameraInitCtrl(EVENT_CAMERA_CTRL *pEveCamCtrl);
-static void  EventCameraVCIPlayFrame(VCI_CAMERA_HEADER *pHead, u_int frame, int RoomNo);
-static float EventCameraGetProgress(VCI_CAMERA_HEADER *pHead, u_int frame);
+static void  EventCameraVCIPlayFrame(VCI_CAMERA_HEADER *pHead, float frame, int RoomNo);
+static float EventCameraGetProgress(VCI_CAMERA_HEADER *pHead, float frame);
 static void  EventCameraHokan(float PosSpdMax, float TargetSpdMax, float RollSpdMax,
-                              float ProjSpdMax, VCI_CAMERA_HEADER *pHead, u_int frame,
+                              float ProjSpdMax, VCI_CAMERA_HEADER *pHead, float frame,
                               int RoomNo);
 static int   EventCameraGetPosDistToPointNo(float PosDist, VCI_CAMERA_HEADER *pHead);
 static int   EventCameraGetTargetDistToPointNo(float TargetDist, VCI_CAMERA_HEADER *pHead);
@@ -315,7 +316,8 @@ int EventCameraMain(void)
 // ──────────────────────────────────────────────────────────────────────
 // VCI playback
 
-// One frame of the path; past its end the last frame is held.
+// One sample of the path; the cursor advances in disc-frame units and the
+// final resource frame is held after playback reaches it.
 // FF3 0x0019d060; FF2 EventCameraVCIPlay.
 
 int EventCameraVCIPlay(void)
@@ -325,11 +327,12 @@ int EventCameraVCIPlay(void)
     if (pHead == nullptr)
         return 1;
 
-    if (vci_cam_ctrl.NowFrame >= (int)pHead->Frame)
-        vci_cam_ctrl.NowFrame = pHead->Frame - 1;
+    const float last_frame = (float)pHead->Frame - 1.0f;
+    if (vci_cam_ctrl.NowFrame > last_frame)
+        vci_cam_ctrl.NowFrame = last_frame;
 
     EventCameraVCIPlayFrame(pHead, vci_cam_ctrl.NowFrame, GetPlyrAreaNo());
-    vci_cam_ctrl.NowFrame++;
+    vci_cam_ctrl.NowFrame += GetFrameTimeScale();
     return 0;
 }
 
@@ -337,7 +340,7 @@ int EventCameraVCIPlay(void)
 // rectangle of the peak over TmpFrame frames, so SpdMax = 2 * dist / TmpFrame.
 // FF3 0x0019d100; FF2 EventCameraVCIPlayFrame.
 
-static void EventCameraVCIPlayFrame(VCI_CAMERA_HEADER *pHead, u_int frame, int RoomNo)
+static void EventCameraVCIPlayFrame(VCI_CAMERA_HEADER *pHead, float frame, int RoomNo)
 {
     float PosDist;
     float TargetDist;
@@ -380,13 +383,13 @@ void EventCameraVCICtrlInit(u_int *pDataTop)
 // peak (EventCameraHokan divides the 100 out).
 // FF3 0x0019d218; FF2 EventCameraGetProgress.
 
-static float EventCameraGetProgress(VCI_CAMERA_HEADER *pHead, u_int frame)
+static float EventCameraGetProgress(VCI_CAMERA_HEADER *pHead, float frame)
 {
     u_int AllTime;
     u_int AccelFrame;
     u_int EqualFrame;
     u_int BrakeFrame;
-    u_int TmpFrame;
+    float TmpFrame;
     float ret = 0.0f;
 
     AllTime = pHead->AccelTime + pHead->EqualTime + pHead->BrakeTime;
@@ -405,11 +408,11 @@ static float EventCameraGetProgress(VCI_CAMERA_HEADER *pHead, u_int frame)
     else if (frame <= AccelFrame + EqualFrame)
     {
         if (AccelFrame + EqualFrame != 0)
-            ret = (float)AccelFrame * 100.0f * 0.5f + (float)(frame - AccelFrame) * 100.0f;
+            ret = (float)AccelFrame * 100.0f * 0.5f + (frame - (float)AccelFrame) * 100.0f;
     }
     else
     {
-        TmpFrame = BrakeFrame - ((frame - AccelFrame) - EqualFrame);
+        TmpFrame = (float)BrakeFrame - ((frame - (float)AccelFrame) - (float)EqualFrame);
         if (BrakeFrame != 0)
         {
             ret = ((float)AccelFrame * 100.0f * 0.5f + (float)EqualFrame * 100.0f
@@ -426,7 +429,7 @@ static float EventCameraGetProgress(VCI_CAMERA_HEADER *pHead, u_int frame)
 // FF3 0x0019d560; FF2 EventCameraHokan.
 
 static void EventCameraHokan(float PosSpdMax, float TargetSpdMax, float RollSpdMax,
-                             float ProjSpdMax, VCI_CAMERA_HEADER *pHead, u_int frame,
+                             float ProjSpdMax, VCI_CAMERA_HEADER *pHead, float frame,
                              int RoomNo)
 {
     float Progress;
