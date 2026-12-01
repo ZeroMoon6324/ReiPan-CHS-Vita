@@ -47,6 +47,7 @@
 #include "sdk/libvu0.h"                 // sceVu0AddVector
 #include "sdk/scetypes.h"
 #include "system/os/sys_heap.h"         // GetSystemHeapWrkP
+#include "system/os/system.h"           // GetPALMode, kGameTicksPerDiscFrame
 #include "reipan/io/reipan_haptics.h"    // ReiPan_HapticsSceneMotors
 
 // ──────────────────────────────────────────────────────────────────────
@@ -768,6 +769,11 @@ void SceneEffectMain(SCENE_CTRL *sc, void *data)
             SceneEffectHazeCtrlExec();
         }
 
+        // The renderer consumes these one-frame filters even when the
+        // scene script still holds the same authored frame.
+        if (LoopNum == 0 && kGameTicksPerDiscFrame > 1 && !GetPALMode())
+            SceneEffectRegistEffectReq(NowFrame);
+
         if (LoopNum != 0)
             SceneEffectPDeformCtrlExec(NowFrame);
 
@@ -1106,6 +1112,9 @@ static void SceneEffectCallDither(SCENE_EFFECT_CTRL_DATA *pData, int NowFrame)
         Alpha = (float)(pDither->EndAlpha - pDither->StartAlpha) * Progress + (float)pDither->StartAlpha;
         Speed = (float)(pDither->EndSpeed - pDither->StartSpeed) * Progress + (float)pDither->StartSpeed;
     }
+
+    if (kGameTicksPerDiscFrame > 1 && !GetPALMode())
+        Speed /= kGameTicksPerDiscFrame;
 
     SetEffects(2, 1, (int)pDither->Type, (double)Alpha, (double)Speed,
                (int)pDither->AlphaMax, (int)pDither->ColorMax);
