@@ -768,12 +768,14 @@ void WaitVBlank(void)
     wait_start = ReiPan_ProfilerNow();
     if (kGameTicksPerDiscFrame > 1 && target == 1)
     {
-        // Keep a brief backlog after a slow frame and discard time spent
-        // outside the loop during loads or while the machine was suspended.
-        constexpr int max_catch_up_fields = 3;
+        // Carry a short frame stall into later ticks. A longer gap means
+        // the field clock needs to resync after a load or suspension.
+        constexpr int max_catch_up_fields = 6;
         int available = count + native_pending_fields;
-        if (available > max_catch_up_fields)
+        if (count > max_catch_up_fields)
             available = 1;
+        else if (available > max_catch_up_fields)
+            available = max_catch_up_fields;
         waits = available == 0;
         native_pending_fields = waits ? 0 : available - 1;
     }

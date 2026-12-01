@@ -380,6 +380,8 @@ struct DrawCommand
     SDL_GPUTexture *texture;
     int texture_width;
     int texture_height;
+    int capture_slot = -1;
+    uint64_t capture_order = 0;
     Uint32 first_vertex;
     Uint32 vertex_count;
     bool depth_test;
@@ -1089,8 +1091,9 @@ struct CaptureSlot
     Uint32 tex_h;
     int logical_w;
     int logical_h;
-    bool valid;         /* something has been captured into it this session */
+    bool valid;         /* usable by subsequent draws in the logical frame */
     uint64_t capture_order;
+    uint64_t recorded_order;
     /* Drawn into as well as copied into (ReiPan_RendererBeginWorkFrame): then
      * it is the render target's full size, so it can share the frame's depth
      * buffer and sample count. */
@@ -1120,6 +1123,8 @@ struct CapturePoint
     size_t draw_index;
     int dst_slot;
     int src_slot;
+    uint64_t order = 0;
+    uint64_t src_order = 0;
     bool every_present = false;
     /* Not a copy at all but the room glow's passes, run at the same break:
      * the index of its request in g_room_glow_requests, or -1.  The two slot
@@ -6671,6 +6676,7 @@ bool EnsureSceneCaptureTexture(Uint32 width, Uint32 height)
             SDL_ReleaseGPUTexture(g_device, slot.texture);
             slot.texture = nullptr;
             slot.valid = false;
+            slot.recorded_order = 0;
         }
 
         SDL_GPUTextureCreateInfo info{};
@@ -6728,7 +6734,7 @@ int FindLatestCaptureSlot(unsigned int addr, int logical_w = 0)
     for (size_t i = 0; i < g_capture_slots.size(); i++)
     {
         const CaptureSlot &slot = g_capture_slots[i];
-        if (slot.addr == addr && slot.texture != nullptr && slot.valid &&
+        if (slot.addr == addr && slot.capture_order != 0 &&
             (logical_w == 0 || slot.logical_w == logical_w) &&
             (latest < 0 || slot.capture_order >
                                g_capture_slots[(size_t)latest].capture_order))
@@ -6736,7 +6742,54 @@ int FindLatestCaptureSlot(unsigned int addr, int logical_w = 0)
             latest = (int)i;
         }
     }
-    return latest;
+    // A write replaces the address even if it fails. Do not expose an older
+    // capture of the same address from a differently sized slot.
+    return latest >= 0 && g_capture_slots[(size_t)latest].valid ? latest : -1;
+}
+
+int CaptureDestination(const CapturePoint &point)
+{
+    return point.work_target >= 0 ? point.work_target : point.dst_slot;
+}
+
+void QueueCaptureWrite(CapturePoint point)
+{
+    if (point.src_slot >= 0)
+        point.src_order = g_capture_slots[(size_t)point.src_slot].capture_order;
+    CaptureSlot &dst = g_capture_slots[(size_t)CaptureDestination(point)];
+    point.order = ++g_capture_order;
+    dst.capture_order = point.order;
+    dst.valid = true;
+    g_capture_points.push_back(point);
+}
+
+void BindCaptureDraw(size_t previous_draw_count, int slot_index)
+{
+    if (slot_index >= 0 && g_draws.size() > previous_draw_count)
+    {
+        DrawCommand &draw = g_draws.back();
+        draw.capture_slot = slot_index;
+        draw.capture_order = g_capture_slots[(size_t)slot_index].capture_order;
+    }
+}
+
+void FinishCaptureWrites(bool submitted)
+{
+    if (!submitted)
+    {
+        for (const CapturePoint &point : g_capture_points)
+        {
+            if (point.order == 0)
+                continue;
+            CaptureSlot &dst = g_capture_slots[(size_t)CaptureDestination(point)];
+            if (dst.recorded_order == point.order)
+                dst.recorded_order = 0;
+        }
+    }
+    for (CaptureSlot &slot : g_capture_slots)
+    {
+        slot.valid = slot.capture_order != 0 && slot.recorded_order == slot.capture_order;
+    }
 }
 
 /*
@@ -6811,7 +6864,7 @@ bool RecordGsCapture(SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *live,
             return false;
         }
         const CaptureSlot &src = g_capture_slots[(size_t)point.src_slot];
-        if (src.texture == nullptr || !src.valid)
+        if (src.texture == nullptr || src.recorded_order != point.src_order)
         {
             return false;
         }
@@ -6837,7 +6890,7 @@ bool RecordGsCapture(SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *live,
     blit.cycle = false;
     SDL_BlitGPUTexture(cmd, &blit);
 
-    dst->valid = true;
+    dst->recorded_order = point.order;
     return true;
 }
 
@@ -11384,7 +11437,8 @@ void DrawQueuedSprites(SDL_GPURenderPass *pass, SDL_GPUCommandBuffer *cmd,
                        Uint32 target_width, Uint32 target_height,
                        bool streamed_ready, bool mesh_colours_ready,
                        bool animated_vertices_ready,
-                       size_t first, size_t last, bool visibility = false)
+                       size_t first, size_t last, bool visibility = false,
+                       bool repeat = false)
 {
     if (first >= last || last > g_draws.size())
     {
@@ -11422,6 +11476,14 @@ void DrawQueuedSprites(SDL_GPURenderPass *pass, SDL_GPUCommandBuffer *cmd,
                                animated_vertices_ready))
         {
             continue;
+        }
+        if (draw.capture_slot >= 0)
+        {
+            const CaptureSlot &slot = g_capture_slots[(size_t)draw.capture_slot];
+            // Repeat presents reuse the logical frame's completed copies.
+            const uint64_t expected = repeat ? slot.capture_order : draw.capture_order;
+            if (slot.recorded_order != expected)
+                continue;
         }
         if (visibility && (!draw.depth_test || !draw.depth_write))
         {
@@ -12744,6 +12806,7 @@ void RecordFramePasses(SDL_GPUCommandBuffer *cmd,
         size_t segment_start = 0;
         size_t next_point = 0;
         int active_work = kWorkTargetScene;
+        uint64_t active_work_order = 0;
         bool work_clear = false;
         /* Repeats retain target switches and present-dependent captures. */
         const auto skip_repeat_points = [&]() {
@@ -12808,15 +12871,17 @@ void RecordFramePasses(SDL_GPUCommandBuffer *cmd,
                                         : SDL_GPU_STOREOP_STORE;
                 pass = SDL_BeginGPURenderPass(cmd, &work, 1, depth_ptr);
             }
-            work_clear = false;
-
             if (pass != nullptr)
             {
                 DrawQueuedSprites(pass, cmd, render_width, render_height,
                                   vertices_uploaded, colours_ready,
                                   animated_vertices_ready, segment_start,
-                                  segment_end);
+                                  segment_end, false, repeat);
                 SDL_EndGPURenderPass(pass);
+                if (work_clear)
+                {
+                    g_capture_slots[(size_t)active_work].recorded_order = active_work_order;
+                }
 
                 /* Depth clears on the first real pass, even after a capture. */
                 if (depth_ptr != nullptr)
@@ -12835,6 +12900,7 @@ void RecordFramePasses(SDL_GPUCommandBuffer *cmd,
             {
                 target.load_op = SDL_GPU_LOADOP_LOAD;
             }
+            work_clear = false;
 
             /* Every capture registered at this break.  Consuming at least one
              * is what guarantees progress when a point sits at segment_start
@@ -12846,6 +12912,7 @@ void RecordFramePasses(SDL_GPUCommandBuffer *cmd,
                 if (point.work_target != kWorkTargetNone)
                 {
                     active_work = point.work_target;
+                    active_work_order = point.order;
                     work_clear = point.work_target >= 0;
                 }
                 else if (repeat && !point.every_present)
@@ -14472,6 +14539,7 @@ void ReiPan_RendererEndFrame(void)
     {
         presented = PresentLogicalFrame();
     }
+    FinishCaptureWrites(presented);
     /* After the frame's own submit: the render pass has ended, so a copy pass
      * may read the depth texture.  Its own command buffer, so the present path
      * keeps its plain submit and needs no fence of its own. */
@@ -14616,37 +14684,25 @@ void ReiPan_RendererCaptureGsBlock(unsigned int dst_addr,
     {
         EnsureSceneCaptureTexture(g_capture_alloc_w, g_capture_alloc_h);
     }
-    /* Still none (no frame has sized the slots yet): cannot be captured into;
-     * the declaration above gets it allocated for the next frame. */
-    if (g_capture_slots[(size_t)dst_slot].texture == nullptr)
-    {
-        return;
-    }
-
     /* A source block must already exist -- the LocalCopyLtoB that filled it
      * ran earlier.  Its size is whatever that copy declared, which is what
      * makes the scaling blit stand in for EffImageHalf32(). */
-    int src_slot = -1;
-    if (src_addr != kCaptureSrcLive)
+    const int src_slot = src_addr == kCaptureSrcLive ? -1 : FindLatestCaptureSlot(src_addr);
+    CaptureSlot &dst = g_capture_slots[(size_t)dst_slot];
+    if (dst.texture == nullptr || (src_addr != kCaptureSrcLive && src_slot < 0))
     {
-        src_slot = FindLatestCaptureSlot(src_addr);
-        if (src_slot < 0)
-        {
-            return;
-        }
+        // Hide the previous picture without disturbing copies already queued
+        // against the old contents of this slot.
+        dst.capture_order = ++g_capture_order;
+        dst.valid = false;
+        return;
     }
 
     CapturePoint point{};
     point.draw_index = g_draws.size();
     point.dst_slot = dst_slot;
     point.src_slot = src_slot;
-    g_capture_points.push_back(point);
-    /* Valid from the moment the capture is queued -- see the note in
-     * DrawTexturedQuadImpl.  Both the destination texture and, for a slot to
-     * slot copy, the source's validity were checked above, so the recorded
-     * copy cannot fail after this point. */
-    g_capture_slots[(size_t)dst_slot].valid = true;
-    g_capture_slots[(size_t)dst_slot].capture_order = ++g_capture_order;
+    QueueCaptureWrite(point);
 }
 
 void ReiPan_RendererCaptureScreen(unsigned int addr)
@@ -15355,14 +15411,7 @@ static void DrawTexturedQuadImpl(const sceGsTex0 *tex0,
             point.draw_index = g_draws.size();
             point.dst_slot = slot_index;
             point.src_slot = -1;            /* the live colour target */
-            g_capture_points.push_back(point);
-            /* Valid from here, not from when the copy is recorded at present:
-             * the capture precedes this draw in the ordered stream, so by the
-             * time the GPU runs the draw the slot holds the frame.  Waiting for
-             * RecordGsCapture() to set it left every draw in the slot's first
-             * frame seeing valid == false. */
-            g_capture_slots[(size_t)slot_index].valid = true;
-            g_capture_slots[(size_t)slot_index].capture_order = ++g_capture_order;
+            QueueCaptureWrite(point);
         }
         else
         {
@@ -15388,9 +15437,11 @@ static void DrawTexturedQuadImpl(const sceGsTex0 *tex0,
                               (float)slot.logical_h, Ps2ColorToFloat(r),
                               Ps2ColorToFloat(g), Ps2ColorToFloat(b),
                               Ps2AlphaToFloat(a), ndc_z);
+            const size_t previous_draw_count = g_draws.size();
             QueueQuad(slot.texture, (int)slot.tex_w, (int)slot.tex_h,
                       vertices, true, false, true, true, DRAW_SOURCE_GENERIC,
                       depth_test, depth_compare, clip_z_reversed);
+            BindCaptureDraw(previous_draw_count, slot_index);
             g_scene_capture_count++;
             return;
         }
@@ -15425,9 +15476,11 @@ static void DrawTexturedQuadImpl(const sceGsTex0 *tex0,
                               (float)slot.logical_h, Ps2ColorToFloat(r),
                               Ps2ColorToFloat(g), Ps2ColorToFloat(b),
                               Ps2AlphaToFloat(a), ndc_z);
+            const size_t previous_draw_count = g_draws.size();
             QueueQuad(slot.texture, (int)slot.tex_w, (int)slot.tex_h,
                       vertices, true, false, true, true, DRAW_SOURCE_GENERIC,
                       depth_test, depth_compare, clip_z_reversed);
+            BindCaptureDraw(previous_draw_count, slot_index);
             g_scene_capture_count++;
             return;
         }
@@ -16005,12 +16058,8 @@ void ReiPan_RendererDrawFinderMask(int alpha, float offset_x, float offset_y)
     point.src_slot = -1;                    /* the live colour target */
     // The surround must sample this present before it is darkened or tinted.
     point.every_present = true;
-    g_capture_points.push_back(point);
-    /* Valid from here rather than from when RecordGsCapture() runs: the
-     * capture precedes this draw in the ordered stream, so by the time the GPU
-     * reaches the draw the slot holds the frame. */
-    g_capture_slots[(size_t)slot_index].valid = true;
-    g_capture_slots[(size_t)slot_index].capture_order = ++g_capture_order;
+    QueueCaptureWrite(point);
+    BindCaptureDraw(queued_before, slot_index);
 
     DrawCommand &command = g_draws.back();
     command.finder_mask = true;
@@ -16114,20 +16163,17 @@ int ReiPan_RendererBeginWorkFrame(unsigned int addr, int logical_w,
     if (slot.texture == nullptr || slot.tex_w != g_capture_alloc_w ||
         slot.tex_h != g_capture_alloc_h)
     {
+        slot.capture_order = ++g_capture_order;
+        slot.valid = false;
         return 0;
     }
-
-    /* Valid from here, as a capture is: the passes that fill it precede, in
-     * the ordered stream, every draw that samples it. */
-    slot.valid = true;
-    slot.capture_order = ++g_capture_order;
 
     CapturePoint point{};
     point.draw_index = g_draws.size();
     point.dst_slot = -1;
     point.src_slot = -1;
     point.work_target = slot_index;
-    g_capture_points.push_back(point);
+    QueueCaptureWrite(point);
 
     g_work_frame_slot = slot_index;
     g_work_frame_first = g_draws.size();
@@ -16559,8 +16605,10 @@ void ReiPan_RendererDrawTexturedTriangles2D(const sceGsTex0 *tex0,
     /* CLAMP, never REPEAT: every builder that reaches here samples a frame
      * copy under the GS's CLAMP 0x5, and wrapping a sample that ran off the
      * frame would fetch the opposite edge of the screen. */
+    const size_t previous_draw_count = g_draws.size();
     QueueTriangleList(texture, tex_w, tex_h, vertices.data(), vertex_count,
                       depth_test != 0, false);
+    BindCaptureDraw(previous_draw_count, slot_index);
 }
 
 void ReiPan_RendererDrawSolidTriangles2D(const float *xy,
