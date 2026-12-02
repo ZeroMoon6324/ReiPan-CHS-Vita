@@ -824,7 +824,8 @@ static_assert(offsetof(EFF_PARTICLE, Alive) == 0x70, "EFF_PARTICLE.Alive");
 struct EFF_PARTICLE_CTRL                /* 0x70 */
 {
     /* 0x00 */ EFF_PARTICLE *pPart;     // Num particles, EFFECT_MALLOC'd
-    u_char _pad[16 - sizeof(EFF_PARTICLE *)];
+    u_char FootstepTicks;              // native ticks between type 4 updates
+    u_char _pad[15 - sizeof(EFF_PARTICLE *)];
     /* 0x10 */ sceVu0FVECTOR Pos;
     /* 0x20 */ float  Spread[4];        // start offset range per axis
     /* 0x30 */ float  Kick[4];          // random acceleration range per axis

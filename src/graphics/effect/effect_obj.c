@@ -10189,12 +10189,21 @@ static int EffParticleCtrlExec(EFF_PARTICLE_CTRL *ctrl, bool advance_surface)
     int has_after;
     int n = 0;
     int i;
-    const bool surface = ctrl->Type >= 7 && ctrl->Type <= 10;
+    const bool drip = ctrl->Type >= 7 && ctrl->Type <= 10;
+    const bool footstep = ctrl->Type == 4;
+    bool advance = !drip || advance_surface;
 
     if (0.0f < ctrl->EmitRate && EffRand01() < ctrl->EmitRate)     // rdata 0x36e8a0
         EffParticleEmit(ctrl);
 
-    if (eff_wrk.stop_flg == 0 && (!surface || advance_surface))
+    if (footstep && eff_wrk.stop_flg == 0 && kGameTicksPerDiscFrame > 1)
+    {
+        // Each animation footstep creates its own burst before this pass.
+        advance = ctrl->FootstepTicks == 0;
+        ctrl->FootstepTicks = (ctrl->FootstepTicks + 1) % kGameTicksPerDiscFrame;
+    }
+
+    if (eff_wrk.stop_flg == 0 && advance)
     {
         has_after = ctrl->Type < EFF_PARTICLE_TYPE_NUM && after_move[ctrl->Type] != nullptr;
         for (i = 0; i < ctrl->Num; i++)
@@ -10227,11 +10236,11 @@ static int EffParticleCtrlExec(EFF_PARTICLE_CTRL *ctrl, bool advance_surface)
         }
         else if (p->DrawMode == 0)
         {
-            EffParticleDrawQuad(p, surface);
+            EffParticleDrawQuad(p, drip || footstep);
         }
         else
         {
-            EffParticleDrawSprite(p, surface);
+            EffParticleDrawSprite(p, drip);
         }
         n++;
     }
