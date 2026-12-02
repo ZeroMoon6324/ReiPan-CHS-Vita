@@ -5075,7 +5075,9 @@ void EffDripMgr::Draw()
 // FF3 0x001866b0.
 void EffDripMgr::Main()
 {
-    Step();
+    // These drops emit the lists stepped by EffParticleExec on the same frame.
+    if (GetSysWrk()->count % kGameTicksPerDiscFrame == 0)
+        Step();
     Draw();
 }
 

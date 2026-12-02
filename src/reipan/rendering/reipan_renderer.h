@@ -759,7 +759,9 @@ void ReiPan_RendererSet2dAlphaTest(int enable);
  * renderer's reversed-Z, the same route the particle billboard bridge takes.
  * depth_test is the draw env's ZTST: non-zero for GEQUAL, zero for ALWAYS.  A
  * NULL ndc_z with depth_test set would put the whole mesh at mid-depth, so the
- * pair travels together. */
+ * pair travels together. A non-null view_depth supplies the camera-space
+ * depth of each vertex for projected fixed-UV scene geometry. It preserves
+ * affine UV interpolation and uses the live GS alpha test and repeat mode. */
 void ReiPan_RendererDrawTexturedTriangles2D(const sceGsTex0 *tex0,
                                             const float *xy,
                                             const float *uv,
@@ -768,7 +770,8 @@ void ReiPan_RendererDrawTexturedTriangles2D(const sceGsTex0 *tex0,
                                             int vertex_count,
                                             int uv_normalised,
                                             int projected,
-                                            int depth_test);
+                                            int depth_test,
+                                            const float *view_depth = nullptr);
 
 /* The Z a 2D primitive carries, straight out of DISP_SPRT / DISP_SQAR.
  *
@@ -929,7 +932,8 @@ void ReiPan_RendererDrawBillboardTriangles(const sceGsTex0 *tex0,
                                            const float *rgba,
                                            int vertex_count,
                                            int depth_test,
-                                           float ndc_z_bias = 0.0f);
+                                           float ndc_z_bias = 0.0f,
+                                           bool gs_modulate_rgb = false);
 /* Ties the screen-space draws queued until ReiPan_RendererEndAnchor() to one
  * point in the world: the sprites an effect lays out in 2D around a projected
  * position -- halos, torch fire and smoke, lens-flare ghosts.  Under frame

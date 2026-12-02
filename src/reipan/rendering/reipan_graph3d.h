@@ -79,7 +79,7 @@ void ReiPan_Graph3dNotifyTex0Rebase(void *source);
 // is built as on the PS2 and never runs on the host; this is what draws it.
 void ReiPan_Graph3dDrawEffectQuad(const float (*world)[4], int count, const float *st,
                                   int r, int g, int b, int a, unsigned long long tex0,
-                                  int z_offset);
+                                  int z_offset, bool gs_modulate_rgb = false);
 
 // Untextured gouraud triangles (MioPan RendererGouraudTriangles3D): count
 // world points (a multiple of 3, at most 144) with rgba per point, colour

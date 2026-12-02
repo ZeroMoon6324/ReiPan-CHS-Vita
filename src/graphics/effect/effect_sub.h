@@ -135,7 +135,8 @@ void EffCamYawSprite(float rot, float w, float h, SPRT_DAT *sprt, float *pos,
 // A 2w x 2h sprite of sprt at pos, turned to face the camera (GetCamFaceRot;
 // rot is not read, as in the ROM).
 void Eff3DFaceSprite(float rot, float w, float h, SPRT_DAT *sprt, float *pos,
-                     u_char r, u_char g, u_char b, u_char a);              // FF3 0x001834f8
+                     u_char r, u_char g, u_char b, u_char a,
+                     bool gs_modulate_rgb = false);                       // FF3 0x001834f8
 // The four corners v of sprt through the local -> world matrix m (no callers).
 void EffMatSprite(SPRT_DAT *sprt, sceVu0FVECTOR *v, sceVu0FMATRIX m,
                   u_char r, u_char g, u_char b, u_char a);                 // FF3 0x00183700

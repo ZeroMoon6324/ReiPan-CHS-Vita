@@ -7069,7 +7069,8 @@ void EffRenzFlareGhost(float rate, float *pos, float *rot)
         if (255.0f < alpha)                     // rdata 0x36e674
             alpha = 255.0f;
         a = alpha * rate;
-        Eff3DFaceSprite(0.0f, size, size, &effdat[tex], cur, (u_char)r, (u_char)g, (u_char)b, (u_char)(int)a);
+        Eff3DFaceSprite(0.0f, size, size, &effdat[tex], cur,
+                        (u_char)r, (u_char)g, (u_char)b, (u_char)(int)a, true);
         alpha += -0.615385f;                    // rdata 0x36e66c
         size += 0.389229f;                      // rdata 0x36e668
         step = size * 0.09f;                    // rdata 0x36e670
@@ -9815,6 +9816,48 @@ static inline u_int EffParticleAlpha(const EFF_PARTICLE *p, u_int a)
     return a;
 }
 
+// The GS SPRITE uses the second corner's depth for the whole rectangle. Its
+// fixed UVs and the strip's fixed UVs both interpolate in screen space.
+static void EffParticleDrawSurface(const SPRT_DAT &texture, const GRA3DCAMERA &camera,
+                                   const sceVu0FMATRIX matrix, const sceVu0FVECTOR *vertices,
+                                   const sceVu0IVECTOR *projected, const EFF_PARTICLE &particle,
+                                   u_int alpha, bool sprite)
+{
+    if (alpha == 0)
+        return;
+
+    const int strip[6] = { 0, 1, 2, 2, 1, 3 };
+    float xy[12], uv[12], depth[6], ndc[6];
+    u_char rgba[24];
+    sceGsTex0 tex0;
+    memcpy(&tex0, &texture.tex0, sizeof(tex0));
+
+    for (int i = 0; i < 6; i++)
+    {
+        const int corner = strip[i];
+        const int depth_corner = sprite ? 1 : corner;
+        const float *position = vertices[depth_corner];
+        const float w = matrix[0][3] * position[0] + matrix[1][3] * position[1] +
+                        matrix[2][3] * position[2] + matrix[3][3] * position[3];
+        if (!(w > 0.0f))
+            return;
+
+        xy[i * 2] = projected[sprite ? corner & 1 : corner][0] / 16.0f - 1728.0f;
+        xy[i * 2 + 1] = projected[sprite ? corner / 2 : corner][1] / 16.0f - 1824.0f;
+        uv[i * 2] = (corner & 1) ? texture.w : 0.0f;
+        uv[i * 2 + 1] = (corner & 2) ? texture.h : 0.0f;
+        depth[i] = w;
+        const float gs_z = projected[depth_corner][2] / 16.0f;
+        ndc[i] = 1.0f - 2.0f * (gs_z - camera.fZmin) / (camera.fZmax - camera.fZmin);
+        rgba[i * 4] = (u_char)particle.Col[0];
+        rgba[i * 4 + 1] = (u_char)particle.Col[1];
+        rgba[i * 4 + 2] = (u_char)particle.Col[2];
+        rgba[i * 4 + 3] = (u_char)alpha;
+    }
+
+    ReiPan_RendererDrawTexturedTriangles2D(&tex0, xy, uv, rgba, ndc, 6, 0, 1, 1, depth);
+}
+
 // DrawMode != 0: a SPRITE (PRIM 0x156) of effdat[Tex] between the
 // projected corners (-SizeX, -SizeY) and (SizeX, SizeY) of a camera-facing
 // frame, flat colour Col, alpha faded by age. GetCamFaceRot's z turn is
@@ -9823,7 +9866,7 @@ static inline u_int EffParticleAlpha(const EFF_PARTICLE *p, u_int a)
 // callcheck: StartDmaDirectTrans, EndDmaDirectTrans (the packet, inline)
 // callcheck: NormalizeAngle, sceVu0RotMatrixX, sceVu0RotMatrixY, sceVu0RotMatrixZ (in EffParticleScreenMatrix)
 
-static void EffParticleDrawSprite(EFF_PARTICLE *p)
+static void EffParticleDrawSprite(EFF_PARTICLE *p, bool surface)
 {
     sceVu0FVECTOR vtx[2] = {            // the ROM's stack table holds two more it never projects
         { -p->SizeX, -p->SizeY, 0.0f, 1.0f },
@@ -9880,6 +9923,9 @@ static void EffParticleDrawSprite(EFF_PARTICLE *p)
         q += 8;
     }
     EndDmaDirectTrans((qword *)(pk + 0x10));
+
+    if (surface)
+        EffParticleDrawSurface(effdat[n], *pCam, slm, vtx, iv, *p, a, true);
 }
 
 // DrawMode 0: a quad of effdat[Tex] laid flat (x turned by pi / 2, spun by
@@ -9890,7 +9936,7 @@ static void EffParticleDrawSprite(EFF_PARTICLE *p)
 // callcheck: StartDmaDirectTrans, EndDmaDirectTrans (the packet, inline)
 // callcheck: NormalizeAngle, sceVu0RotMatrixX, sceVu0RotMatrixY, sceVu0RotMatrixZ (in EffParticleScreenMatrix)
 
-static void EffParticleDrawQuad(EFF_PARTICLE *p)
+static void EffParticleDrawQuad(EFF_PARTICLE *p, bool surface)
 {
     sceVu0FVECTOR vtx[4] = {            // the ROM's stack table holds four more it never projects
         { -p->SizeX, -p->SizeY, 0.0f, 1.0f },
@@ -9959,6 +10005,9 @@ static void EffParticleDrawQuad(EFF_PARTICLE *p)
         q += 8;
     }
     EndDmaDirectTrans((qword *)(pk + 0x18));
+
+    if (surface)
+        EffParticleDrawSurface(effdat[n], *pCam, slm, vtx, iv, *p, a, false);
 }
 
 // Tex -1: a heat-haze ripple. A camera-facing cross (centre and the four
@@ -10128,7 +10177,7 @@ static void EffParticleDrawStreak(EFF_PARTICLE *p)
 // FF3 0x00172da8.
 // callcheck: rand, memset (rand: EffRand01, ReiPan_Rand; memset: the stack table)
 
-static int EffParticleCtrlExec(EFF_PARTICLE_CTRL *ctrl)
+static int EffParticleCtrlExec(EFF_PARTICLE_CTRL *ctrl, bool advance_surface)
 {
     static void (*const after_move[EFF_PARTICLE_TYPE_NUM])(EFF_PARTICLE *, EFF_PARTICLE_CTRL *) = {
         nullptr, nullptr, nullptr, EffParticleType3Floor,
@@ -10138,11 +10187,12 @@ static int EffParticleCtrlExec(EFF_PARTICLE_CTRL *ctrl)
     int has_after;
     int n = 0;
     int i;
+    const bool surface = ctrl->Type >= 7 && ctrl->Type <= 10;
 
     if (0.0f < ctrl->EmitRate && EffRand01() < ctrl->EmitRate)     // rdata 0x36e8a0
         EffParticleEmit(ctrl);
 
-    if (eff_wrk.stop_flg == 0)
+    if (eff_wrk.stop_flg == 0 && (!surface || advance_surface))
     {
         has_after = ctrl->Type < EFF_PARTICLE_TYPE_NUM && after_move[ctrl->Type] != nullptr;
         for (i = 0; i < ctrl->Num; i++)
@@ -10175,11 +10225,11 @@ static int EffParticleCtrlExec(EFF_PARTICLE_CTRL *ctrl)
         }
         else if (p->DrawMode == 0)
         {
-            EffParticleDrawQuad(p);
+            EffParticleDrawQuad(p, surface);
         }
         else
         {
-            EffParticleDrawSprite(p);
+            EffParticleDrawSprite(p, surface);
         }
         n++;
     }
@@ -10275,12 +10325,14 @@ void EffParticleExec(void)
     SLL_CELL *pCell, *pNext;
     EFF_PARTICLE_CTRL *ctrl;
 
-    LocalCopyLtoL(1, (int)(GetSysWrk()->count & 1) * 0x1180, 0x2bc0);
+    const u_int tick = GetSysWrk()->count;
+    const bool advance_surface = tick % kGameTicksPerDiscFrame == 0;
+    LocalCopyLtoL(1, (int)(tick & 1) * 0x1180, 0x2bc0);
     for (pCell = SingleLinkListBeginCell(&EffKind1DListC); pCell != nullptr; pCell = pNext)
     {
         pNext = pCell->pNext;
         ctrl = (EFF_PARTICLE_CTRL *)SingleLinkListCellBodyPtr(pCell);
-        if (EffParticleCtrlExec(ctrl) == 0 && ctrl->FreeWhenEmpty != 0)
+        if (EffParticleCtrlExec(ctrl, advance_surface) == 0 && ctrl->FreeWhenEmpty != 0)
         {
             if (ctrl->pPart != nullptr)
                 EFFECT_FREE(ctrl->pPart);

@@ -3644,7 +3644,7 @@ float HostFillColor(int value)
 
 void ReiPan_Graph3dDrawEffectQuad(const float (*world)[4], int count, const float *st,
                                   int r, int g, int b, int a, unsigned long long tex0,
-                                  int z_offset)
+                                  int z_offset, bool gs_modulate_rgb)
 {
     static const int index4[6] = { 0, 1, 2, 1, 3, 2 };
     static const int index3[3] = { 0, 1, 2 };
@@ -3659,6 +3659,9 @@ void ReiPan_Graph3dDrawEffectQuad(const float (*world)[4], int count, const floa
 
     indices = count >= 4 ? index4 : index3;
     vertex_count = count >= 4 ? 6 : 3;
+    const float red = gs_modulate_rgb ? (float)r / 128.0f : HostColor(r);
+    const float green = gs_modulate_rgb ? (float)g / 128.0f : HostColor(g);
+    const float blue = gs_modulate_rgb ? (float)b / 128.0f : HostColor(b);
     for (int i = 0; i < vertex_count; i++)
     {
         int source = indices[i];
@@ -3667,16 +3670,16 @@ void ReiPan_Graph3dDrawEffectQuad(const float (*world)[4], int count, const floa
             return;
         uv[i * 2 + 0] = st[source * 2 + 0];
         uv[i * 2 + 1] = st[source * 2 + 1];
-        rgba[i * 4 + 0] = HostColor(r);
-        rgba[i * 4 + 1] = HostColor(g);
-        rgba[i * 4 + 2] = HostColor(b);
+        rgba[i * 4 + 0] = red;
+        rgba[i * 4 + 1] = green;
+        rgba[i * 4 + 2] = blue;
         rgba[i * 4 + 3] = HostColor(a);
     }
     /* The GS-Z bias as an NDC offset (PSMZ24: 0..0xffffff), negated: a larger
      * GS z is nearer, a smaller NDC z is nearer (MioPan). */
     ReiPan_RendererDrawBillboardTriangles((const sceGsTex0 *)&tex0, clip, uv, rgba,
                                           vertex_count, 1,
-                                          -(float)z_offset / 16777215.0f);
+                                          -(float)z_offset / 16777215.0f, gs_modulate_rgb);
 }
 
 void ReiPan_Graph3dDrawGouraudTriangles(const float (*world)[4], const unsigned char *rgba,
