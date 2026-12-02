@@ -455,7 +455,16 @@ static void EneEffStart(ENE_WRK *ene)
         return;
 
     p = &ene_eff_prm[no];
-    SetEffects(2, 4, p->no, (float)p->v[0], (float)p->v[1], p->v[2], p->v[3], p->v[4], p->v[5], p->v[6]);
+    // The row's speed is in disc frames.  SubDither3/4 add it once per draw,
+    // and the draw runs once per game tick, so a native 60 Hz build would
+    // advance the full-screen grain at twice the ROM's rate.  The scene's
+    // dither call site (SceneEffectCallDither) already converts the same way;
+    // the enemy row is the path Reika's entry uses.
+    SetEffects(2, 4, p->no, (float)p->v[0], (float)p->v[1] * GetFrameTimeScale(),
+               p->v[2], p->v[3],
+               (u_int)p->v[4] * (u_int)kGameTicksPerDiscFrame,
+               (u_int)p->v[5] * (u_int)kGameTicksPerDiscFrame,
+               (u_int)p->v[6] * (u_int)kGameTicksPerDiscFrame);
 }
 
 // ──────────────────────────────────────────────────────────────────────

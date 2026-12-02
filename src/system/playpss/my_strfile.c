@@ -22,6 +22,13 @@
 
 static int pss_block_read;                              // sbss gp+0x5d0 (0x373ac0)
 
+// PC: the IOP stream is running (MyStrStart fell back to it). With the
+// direct reader the IOP never starts one, and a stop sent to it then waits
+// for a reader thread that does not exist: a second stop of a movie the
+// direct reader had already closed hung the game ("Wait Read End"), as
+// dying in Reika's fight did on the way to the Game Over.
+static int pss_iop_stream;
+
 // FF3 0x00271c30
 // callcheck: cddatIsCmpFile, GetFileNameBuffer, GetFileStartSector, GetFileSize,
 // ReiPan_MovieStreamOpen, printf (the host's direct reader)
@@ -47,6 +54,7 @@ int MyStrStart(int file_no, int ring_buf_num, int one_buf_sector)
         printf("movie: file %d not readable directly -- using the IOP stream path\n", file_no);
     }
 
+    pss_iop_stream = 1;                                 // PC
     return FileStreamStart(file_no, ring_buf_num, one_buf_sector);
 }
 
@@ -86,5 +94,9 @@ int MyStrStop(void)
         ReiPan_MovieStreamClose();
         return 1;
     }
+    // PC: nothing streaming on the IOP either; already stopped.
+    if (pss_iop_stream == 0)
+        return 1;
+    pss_iop_stream = 0;
     return FileStreamStop();
 }

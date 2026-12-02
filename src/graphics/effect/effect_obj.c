@@ -6653,11 +6653,11 @@ static void EffHazeFanDraw(float scale, float grow, u_long tex0, float *pos,
 }
 
 // The magnifying fan for cnt 0..10 (scale 2.22, grown 1.02 + 0.044 cnt).
-// In the camera / crawl / fixed views the first frame also flashes the
-// screen. 1 while drawn.
+// In the camera / crawl / fixed views the first tick of the first frame also
+// flashes the screen. 1 while drawn.
 // FF3 0x0016bc58.
 
-static int EffHazeDistortDraw(float *pos, int cnt)
+static int EffHazeDistortDraw(float *pos, int cnt, int first_tick)
 {
     u_char rgba_c[4] = { 0xff, 0xff, 0xff, 0 };     // rdata 0x36e580
     u_char rgba_o[4] = { 0xff, 0xff, 0xff, 0 };     // rdata 0x36e588
@@ -6683,7 +6683,10 @@ static int EffHazeDistortDraw(float *pos, int cnt)
         {
             EffHazeFanDraw(2.22f, grow, HAZE_TEX0, pos, rgba_c, rgba_o, 0x48);
             ret = 1;
-            if (cnt == 0)
+            // One ScreenFlashReq, not one per game tick: at native 60 Hz the
+            // effect draws twice with cnt == 0, and every request resets the
+            // flash's own counter.
+            if (first_tick && cnt == 0)
                 ScreenFlashReq(0x30, 4, 0xf0, 0xf0, 0xf0, 1);
         }
     }
@@ -7126,9 +7129,19 @@ void SetHaze(EFFECT_CONT *ec)
     float *pos;
     int fan;
     int flash;
+    int first_tick;
+    int advance;
     int i;
 
-    if (ec->cnt == 0)
+    // Host-only phase: ec->max counts the game ticks already drawn in the
+    // current original 30 Hz frame.  The ROM sees one call per frame.
+    first_tick = (ec->max == 0);
+    advance = (ec->max + 1 >= kGameTicksPerDiscFrame);
+
+    // Store the still once, on the first tick of the first frame.  At native
+    // 60 Hz cnt stays 0 for the second tick; retaking the still there would
+    // copy the first fan back into the magnification source.
+    if (ec->cnt == 0 && first_tick)
         LocalCopyLtoBAdrs(1, HAZE_EE_STASH, 0x38e0);
 
     rpos[0] = ec->fw[0];
@@ -7138,7 +7151,7 @@ void SetHaze(EFFECT_CONT *ec)
     plyr = ingame_wrk.plyr_wrk;
     if ((plyr->flags & (PLYR_FLG_800000 | PLYR_FLG_8000000)) == 0 && (plyr->_0e0 & 1) == 0)
     {
-        fan = EffHazeDistortDraw((float *)ec->pnt[0], (int)ec->cnt);
+        fan = EffHazeDistortDraw((float *)ec->pnt[0], (int)ec->cnt, first_tick);
         pos = rpos;
     }
     else
@@ -7152,20 +7165,38 @@ void SetHaze(EFFECT_CONT *ec)
             cpos[i] = campos[i] + cpos[i];
         cpos[1] -= 3.8f;                // rdata 0x36e564
         cpos[3] = 1.0f;
-        fan = EffHazeDistortDraw(cpos, (int)ec->cnt);
+        fan = EffHazeDistortDraw(cpos, (int)ec->cnt, first_tick);
         pos = cpos;
     }
     flash = EffHazeFlashDraw(pos, (int)ec->cnt);
 
-    if (ec->flow == 0 && ec->cnt == 1)
+    // The follow-up record is requested on the frame's last game tick, so it
+    // first draws on the next disc frame as it does at 30 Hz.  Creating it on
+    // the first tick would let the host draw it on the second tick of the
+    // same frame, one tick early.
+    if (advance && ec->flow == 0 && ec->cnt == 1)
     {
         SetEffects(0x1b, 2, (float *)ec->pnt[0], (float *)rpos, 0);
         ec->flow = 1;
     }
     if (fan == 0 && flash == 0)
+    {
         ResetEffects(ec);
-    else
+    }
+    else if (advance)
+    {
+        // The ROM's cnt is in 30 Hz frames.  Draw every game tick with the
+        // current cnt, but step to the next frame only after the full
+        // number of ticks, so the 11-frame fan, the 9-frame flash and
+        // EffectHazeLevelMax's glow boost keep their original duration at
+        // native 60 Hz.
+        ec->max = 0;
         ec->cnt++;
+    }
+    else
+    {
+        ec->max++;
+    }
 }
 
 // ──────────────────────────────────────────────────────────────────────

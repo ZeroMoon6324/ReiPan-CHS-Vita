@@ -637,6 +637,11 @@ static void SetEffects_HAZE(EFFECT_CONT *ec, int fl, va_list *ap)
     ec->cnt = 0;
     ec->fw[2] = rot[2];
     ec->flow = (mode != 0) ? 0 : 1;
+    // Host-only sub-frame phase for SetHaze's disc-frame lifetime counter.
+    // The ROM's kind 0x1b never reads max (it is the flame / kind 0x1d
+    // parameter); here it counts the game ticks already spent in the
+    // current original 30 Hz frame, so cnt advances once per disc frame.
+    ec->max = 0;
 }
 
 // id 0x1c: (pPos, pData, DataNum, Id); position copied -- FF3 0x00158178

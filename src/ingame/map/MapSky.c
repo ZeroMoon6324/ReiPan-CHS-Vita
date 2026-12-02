@@ -271,12 +271,18 @@ void MAP_SKY_DATA::Draw(sceVu0FVECTOR pos)
     if (no_frame)
         MakeTim2Direct(GetTim2(), 0, -1);
 
-    // the unit matrix (rdata 0x3293c0) moved to pos + (0, 0, 0, 1) (0x3293f0)
+    // PC: 1, not pos[3] + 1. The position the tattoo event hands in (the
+    // player's) has w = 1, which made this 2: the w row then doubled the
+    // camera's own translation wherever the matrix was used, so the dome's
+    // bounding box landed at about pos - camera, near the world origin and
+    // behind the camera, and the culling dropped the dome every frame.
+    // Without the dark sky dome around her, the black and white phase of
+    // Reika's fight showed the whole lit cave.
     sceVu0UnitMatrix(mat);
     mat[3][0] = pos[0];
     mat[3][1] = pos[1];
     mat[3][2] = pos[2];
-    mat[3][3] = pos[3] + 1.0f;
+    mat[3][3] = 1.0f;
     mdl->SetWorldMatrix(mat);                       // FF3: through the vtable (+0x18)
     mdl->SetAlpha(0x80);
     mdl->DrawMdl();
