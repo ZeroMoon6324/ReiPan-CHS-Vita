@@ -7257,6 +7257,7 @@ static const KIND1D_PARAM kind1d_param[9] = {
 };
 
 static sceVu0IVECTOR kind1d_scr[KIND1D_PARTICLE_NUM][4];   // bss 0x3d21a0: this frame's quads
+static sceVu0FVECTOR kind1d_world[KIND1D_PARTICLE_NUM][4]; // the same quads before GS projection
 static int kind1d_order[KIND1D_PARTICLE_NUM];              // bss 0x3d41a0: draw order (far first)
 static int kind1d_part[KIND1D_PARTICLE_NUM];               // bss 0x3d43a0: the particle of each quad
 
@@ -8148,6 +8149,7 @@ static KIND1D_WRK *EffKind1DCtrl(float rate, KIND1D_WRK *wrk, SINGLE_LINK_LIST *
                 out = 1;
                 break;
             }
+            sceVu0ApplyMatrix(kind1d_world[num][k], m, (float *)kind1d_quad[k]);
         }
         if (out != 0)
             continue;
@@ -8199,7 +8201,13 @@ static KIND1D_WRK *EffKind1DCtrl(float rate, KIND1D_WRK *wrk, SINGLE_LINK_LIST *
         for (i = 0; i < num; i++)
         {
             k = kind1d_order[i];
-            EffKind1DQuadPacket(kind1d_scr[k], r, g, b, wrk->Part[kind1d_part[k]].VtxAlpha);
+            const int *alpha = wrk->Part[kind1d_part[k]].VtxAlpha;
+            EffKind1DQuadPacket(kind1d_scr[k], r, g, b, alpha);
+            // All four corners share one alpha. Use the loaded texture and
+            // the same far-to-near order for the host billboard submission.
+            if (alpha[0] > 0)
+                ReiPan_Graph3dDrawEffectQuad(kind1d_world[k], 4, &kind1d_quad_st[0][0],
+                                            r, g, b, alpha[0], tex0, 0);
         }
     }
 
