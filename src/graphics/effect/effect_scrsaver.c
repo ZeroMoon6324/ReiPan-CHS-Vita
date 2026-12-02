@@ -243,9 +243,12 @@ void ScreenSaverDraw(void)
         col[1] = 0x80;
         col[2] = 0x80;
         col[3] = tex->alpha;
+        // The portrait dissolves as the GS alpha-test threshold changes.
+        ReiPan_RendererSet2dAlphaTest(1);
         EffDispSprCentreScale(tex->scale + tex->scale_add, tex->scale + tex->scale_add, 0x3020,
                               &scrsaver_sprt, tex->aref, tex->pos_x - (scrsaver_sprt.w >> 1),
                               tex->pos_y - (scrsaver_sprt.h >> 1), col, 0xa0, eff_film_alpha_tbl[1]);
+        ReiPan_RendererSet2dAlphaTest(0);
         if (tex->blur_scw != 0)
             SubBlur((float)tex->blur_scw, tex->blur_sch, tex->blur_rot, 180.0f, 320.0f, 3, 1, 0xe0);
         if (tex->aref < min_aref)
