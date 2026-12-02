@@ -307,8 +307,11 @@ static int GameClearHookStat(const B2D_HOOK_ARGS *args)
             u_int score = IngameWrkGetBestScore();
 
             PrintNumberOrZero((int)score, x, y, (u_char)alpha);
+#ifndef REIPAN_SLPS_25544_CHS
+            // SLPS_255.44 prints only the number (0x10bf60).
             PrintMsg_ArrangeOneLine(GetMsgDataAddr(GAME_CLEAR_MSG_TYPE, 0xf), x + step * NumGetDigits((int)score, 1),
                                     y, GAME_CLEAR_COL, alpha, 0, 0, 0, 0);
+#endif
             break;
         }
         case 0x417:

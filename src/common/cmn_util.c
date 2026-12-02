@@ -77,7 +77,11 @@ static int clear_item3_opened;          // sdata gp-0x7eec: title menu item 3 wa
 
 #define CMN_NUM_COL         0x2d        // message colour label of the number printers
 #define CMN_NUM_STEP        0xc         // half-width digit advance
+#ifdef REIPAN_SLPS_25544_CHS
+#define CMN_MSG_TYPE        0x81        // SLPS_255.44 0x10a8ac and 0x10a960
+#else
 #define CMN_MSG_TYPE        0x82        // message type of the separators
+#endif
 #define CMN_MSG_SLASH       6           // "/" between PrintNumberPair's numbers
 #define CMN_MSG_UNIT        7           // the unit after PrintNumberUnit's number
 

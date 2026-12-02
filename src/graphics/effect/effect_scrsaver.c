@@ -39,7 +39,7 @@
 #include "ingame/menu/anim_2d.h"        // LangTexSend
 #include "ingame/ingame_wrk.h"          // ingame_wrk.b01
 #include "common/vu0math.h"             // Vu0Sinf
-#include "system/os/system.h"           // GetSysWrk, GetPALMode
+#include "system/os/system.h"           // GetSysWrk, GetPALMode, kGameTicksPerDiscFrame
 #include "system/os/eecdvd.h"           // LoadReq, IsLoadEnd
 #include "system/eeiop/cddat.h"         // GetFileSize
 #include "system/eeiop/snd_buffer.h"    // SndBufIsPlaying, SndBufStop
@@ -52,6 +52,7 @@
 // ──────────────────────────────────────────────────────────────────────
 
 static SCRSAVER_CTRL scrsaver_ctrl;     // bss 0x3dee00
+static int scrsaver_play_ticks;
 
 // The saver sheet's picture: 256x256 PSMT8 at 0x2bc0 (rdata 0x354ac0).
 static SPRT_DAT scrsaver_sprt = { 0x2005980621312bc0ull, 0, 0, 0x100, 0x100, 0, 0, 0, 0x80, 0, 0 };
@@ -113,6 +114,7 @@ void ScreenSaverInit(void)
 void ScreenSaverMain(void)
 {
     SCRSAVER_CTRL *ctrl = &scrsaver_ctrl;
+    const int idle_ticks = (GetPALMode() == 0 ? 9000 : 7500) * kGameTicksPerDiscFrame;
     int ax0, ax1, ax2, ax3;
     int b0, b1, b2, b3, b4, b5, b6, b7, b8, b9, b10, b11, b12, b13, b14, b15;
     int cnt;
@@ -158,6 +160,7 @@ void ScreenSaverMain(void)
             ctrl->dither_interval    = (int)(EffFilmRand01() * 120.0f) + 0x78;
             EffFilmLineInit();
             EffFilmShakeInit();
+            scrsaver_play_ticks = 0;
             ctrl->load_status = 2;
         }
     }
@@ -165,16 +168,9 @@ void ScreenSaverMain(void)
     {
         if (ctrl->load_status == 0)
         {
-            if (GetPALMode() == 0)
-            {
-                if (cnt < 9000)
-                    return;
-            }
-            else if (cnt < 7500)
-            {
+            if (cnt < idle_ticks)
                 return;
-            }
-            ctrl->counter = (GetPALMode() == 0) ? 9000 : 7500;
+            ctrl->counter = idle_ticks;
 
             // SCREENSAVER2_PK4 for an even b01 (CHANGE_CHAPTER's byte), else SCREENSAVER_PK4.
             file = (ingame_wrk.b01 & 1) ^ 1;
@@ -188,10 +184,15 @@ void ScreenSaverMain(void)
     }
     else if (ctrl->load_status == 2)
     {
-        if (GetPALMode() == 0 ? cnt > 8999 : cnt > 7499)
+        if (cnt >= idle_ticks)
         {
-            ctrl->counter = (GetPALMode() == 0) ? 9000 : 7500;
-            ScreenSaverPlayMain(ctrl);
+            ctrl->counter = idle_ticks;
+            // Hold each disc-frame state while the renderer draws every game tick.
+            if (++scrsaver_play_ticks >= kGameTicksPerDiscFrame)
+            {
+                scrsaver_play_ticks = 0;
+                ScreenSaverPlayMain(ctrl);
+            }
             return;
         }
 

@@ -42,6 +42,7 @@
 #include "reipan/os/reipan_rand.h"              // ReiPan_Rand, REIPAN_RAND_MAXF
 #include "sdk/libgraph.h"                       // SCE_GS_*
 #include "system/eeiop/cd_file_dat.h"           // FOOT_44_0_SUIMEN_BD_BD
+#include "system/os/system.h"                   // GetFrameTimeScale
 #include <libvu0.h>
 #include <stdint.h>                             // intptr_t
 
@@ -167,7 +168,7 @@ void IgEffectHandLightFlareInit(void)
     HandLightFlareLevel = 0.0f;
 }
 
-// FF3 0x001e8928. The flare fades in (0.125 a frame, to 1) while the light
+// FF3 0x001e8928. The flare fades in (0.125 per disc frame, to 1) while the light
 // motion is on outside the viewfinder (neither the camera up nor going up),
 // the player is not in mode 3 (held), not in the mode-10 stance, and the
 // hand light shows (HandLightEffectIsDisp); otherwise it fades out to 0.
@@ -195,14 +196,14 @@ void IgEffectHandLightFlareCtrl(void)
     {
         if (HandLightFlareLevel <= 0.0f)
             return;
-        level = HandLightFlareLevel - 0.125f;
+        level = HandLightFlareLevel - 0.125f * GetFrameTimeScale();
         HandLightFlareLevel = (level < 0.0f) ? 0.0f : level;
     }
     else
     {
         if (1.0f <= HandLightFlareLevel)
             return;
-        level = HandLightFlareLevel + 0.125f;
+        level = HandLightFlareLevel + 0.125f * GetFrameTimeScale();
         HandLightFlareLevel = (1.0f < level) ? 1.0f : level;
     }
 }

@@ -279,6 +279,7 @@ struct ENE_DMG_LARGE_HIT                /* 0x60 */
     /* 0x4c */ u_int  InitCenterAlpha;
     /* 0x50 */ u_int  InitOutsideAlpha;
     /* 0x54 */ int    Delay;            // 1 at the request: the flash sits out its first frame
+    /* 0x58 */ u_char FrameTick;        // PC: game ticks within the current disc frame
 };
 static_assert(sizeof(ENE_DMG_LARGE_HIT) == 0x60, "ENE_DMG_LARGE_HIT is 0x60 bytes");
 static_assert(offsetof(ENE_DMG_LARGE_HIT, AlphaBlend) == 0x10, "ENE_DMG_LARGE_HIT.AlphaBlend");
@@ -317,6 +318,7 @@ struct ENE_HIT_EFFECT_CTRL              /* 0x40 on the EE */
     /* 0x2c */ int    BlurScale;
     /* 0x30 */ int    BlurRot;
     /* 0x34 */ u_char BlurAlpha;
+    u_char FrameTick;                   // PC: game ticks within the current disc frame
 };
 static_assert(offsetof(ENE_HIT_EFFECT_CTRL, pBlurContrast) == 0x10, "ENE_HIT_EFFECT_CTRL.pBlurContrast");
 

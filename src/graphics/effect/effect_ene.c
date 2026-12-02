@@ -40,7 +40,7 @@
 #include "ingame/enemy/ene_main.h"      // ene_wrk
 #include "ingame/ingame_wrk.h"          // ingame_wrk.plyr_wrk
 #include "ingame/enemy/enemy.h"         // ENE_AURA_DAT
-#include "system/os/system.h"           // GetSysWrk
+#include "system/os/system.h"           // GetSysWrk, kGameTicksPerDiscFrame
 #include "ingame/plyr/player.h"         // PLYR_WRK, PLYR_FLG_800000
 #include "ingame/photo/finder_photo.h"  // GetLensWrk
 #include "ingame/photo/fndr_parts.h"    // LENS_WRK::AddCharge / SeEnd
@@ -987,6 +987,7 @@ void EneHitEffectReq(int ene_no, float *mpos, int label)
     pCtrl->ContrastAlpha = 0;
     pCtrl->BlurScale = 0;
     pCtrl->BlurRot = 0;
+    pCtrl->FrameTick = 0;
 }
 
 // The hit's rumble, FF2's SetVibrate(0, 30, 1) / SetVibrate(1, 40, 255)
@@ -1019,13 +1020,10 @@ static void EffEneHitVibrate(void)
 // FF3 0x0015da20; FF2 EneHitEffectMain.
 // callcheck: fptodp, GetOptionWrk (the (double) arguments; the rumble, EffEneHitVibrate here, is inlined in FF3)
 
-void EneHitEffectMain(void)
+static void EneHitEffectAdvance(ENE_HIT_EFFECT_CTRL *pCtrl)
 {
-    ENE_HIT_EFFECT_CTRL *pCtrl = &EneHitEffectCtrl;
     ENE_DMG_BLUR_CONTRAST_PARAMETER *p;
     int NowTime;
-    float tx;
-    float ty;
 
     switch (pCtrl->Flow)
     {
@@ -1061,13 +1059,30 @@ void EneHitEffectMain(void)
         pCtrl->Counter = 0;
         break;
     }
+}
+
+void EneHitEffectMain(void)
+{
+    ENE_HIT_EFFECT_CTRL *pCtrl = &EneHitEffectCtrl;
+    if (pCtrl->Flow == 0)
+        return;
+
+    // Advance the authored timing once per disc frame, and keep submitting
+    // its blur and contrast between those updates.
+    if (++pCtrl->FrameTick >= kGameTicksPerDiscFrame)
+    {
+        pCtrl->FrameTick = 0;
+        EneHitEffectAdvance(pCtrl);
+    }
 
     if (pCtrl->Flow < 2)
         return;
 
-    p = pCtrl->pBlurContrast;
+    ENE_DMG_BLUR_CONTRAST_PARAMETER *p = pCtrl->pBlurContrast;
     if (p->BlurOnFlg != 0)
     {
+        float tx;
+        float ty;
         WorldToScreenPos(pCtrl->EneMposP0, &tx, &ty);
         SetEffects(3, 1, 1, (int)pCtrl->BlurAlpha, pCtrl->BlurScale, pCtrl->BlurRot,
                    (double)tx, (double)ty);
@@ -2475,7 +2490,7 @@ static void EneDmgLargeHitCtrlMain(void)
     float Rot;
     int i;
 
-    if (EneDmgLargeHitCtrl.Status[0] != 0)
+    if (EneDmgLargeHitCtrl.Status[0] != 0 && EneDmgLargeHitCtrl.Work[0].FrameTick == 0)
     {
         pLargeHit = &EneDmgLargeHitCtrl.Work[0];
         if (pLargeHit->NowFrame == 0)
@@ -2498,9 +2513,13 @@ static void EneDmgLargeHitCtrlMain(void)
             continue;
 
         pLargeHit = &EneDmgLargeHitCtrl.Work[i];
+        const bool advance = ++pLargeHit->FrameTick >= kGameTicksPerDiscFrame;
+        if (advance)
+            pLargeHit->FrameTick = 0;
         if (pLargeHit->Delay != 0)
         {
-            pLargeHit->Delay--;
+            if (advance)
+                pLargeHit->Delay--;
             continue;
         }
 
@@ -2514,8 +2533,7 @@ static void EneDmgLargeHitCtrlMain(void)
             ;
         EneDmgLargeHitEffectDisp(pLargeHit, (pLargeHit->LastScale - 1.0f) * t + 1.0f, Rot);
 
-        pLargeHit->NowFrame++;
-        if (pLargeHit->NowFrame >= pLargeHit->AllFrame)
+        if (advance && ++pLargeHit->NowFrame >= pLargeHit->AllFrame)
             EneDmgLargeHitCtrl.Status[i] = 0;
     }
 }
@@ -2589,6 +2607,7 @@ void EneDmgLargeHitReq(int preset)
         case 49: EneDmgLargeHitEffectEx2SP_BInit(&EneDmgLargeHitCtrl.Work[i]); break;
         }
         EneDmgLargeHitCtrl.Work[i].Delay = 1;
+        EneDmgLargeHitCtrl.Work[i].FrameTick = 0;
         return;
     }
 }

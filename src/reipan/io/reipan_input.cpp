@@ -1212,6 +1212,40 @@ void ReiPan_InputResetBindings(void)
     s_bindings_ready = 1;
 }
 
+void ReiPan_InputResetKeyboardBindings(void)
+{
+    EnsureBindings();
+    for (int button = 0; button < REIPAN_PAD_BUTTON_COUNT; ++button)
+    {
+        auto &binding = s_buttons[button];
+        for (auto &source : binding.src)
+        {
+            if (source.kind == REIPAN_SRC_KEY)
+                source = {};
+        }
+        int slot = 0;
+        for (const auto &source : s_default_buttons[button].src)
+        {
+            if (source.kind != REIPAN_SRC_KEY)
+                continue;
+            while (slot < REIPAN_INPUT_MAX_SOURCES && binding.src[slot].kind != REIPAN_SRC_NONE)
+                ++slot;
+            if (slot < REIPAN_INPUT_MAX_SOURCES)
+                binding.src[slot++] = source;
+        }
+    }
+    for (int axis = 0; axis < REIPAN_PAD_STICK_COUNT; ++axis)
+    {
+        auto &binding = s_sticks[axis];
+        const auto &defaults = s_default_sticks[axis];
+        if (binding.neg.kind == REIPAN_SRC_NONE || binding.neg.kind == REIPAN_SRC_KEY)
+            binding.neg = defaults.neg;
+        if (binding.pos.kind == REIPAN_SRC_NONE || binding.pos.kind == REIPAN_SRC_KEY)
+            binding.pos = defaults.pos;
+    }
+    memset(s_stick_ramp, 0, sizeof(s_stick_ramp));
+}
+
 int ReiPan_InputBindingsAreDefault(void)
 {
     EnsureBindings();

@@ -38,5 +38,17 @@
             <div class="window-bar bottom"></div>
         </div>
     </div>
+    <div id="key-capture" class="confirm hidden">
+        <div class="confirm-box window">
+            <div class="window-bar top"></div>
+            <p id="capture-label" class="confirm-text"></p>
+            <p id="capture-note" class="confirm-note"></p>
+            <div class="confirm-choices">
+                <span id="capture-clear" class="confirm-choice selectable">Clear</span>
+                <span id="capture-cancel" class="confirm-choice selectable selected">Cancel</span>
+            </div>
+            <div class="window-bar bottom"></div>
+        </div>
+    </div>
 </body>
 </rml>

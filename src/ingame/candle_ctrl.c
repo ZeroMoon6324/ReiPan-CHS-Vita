@@ -1056,8 +1056,8 @@ int CandleControl::SubPower(float d)
 }
 
 // ──────────────────────────────────────────────────────────────────────
-// IngameMain: burns 0.011 a frame (100 -> 0 in about 2.5 hours at 60 Hz)
-// while burning steadily, unlocked (3) and in a phase that shows it.
+// IngameMain: burns 0.011 per disc frame of steady, unlocked burning.
+// A full candle lasts about five minutes of active burning at 30 Hz.
 // FF3 0x0013ce58
 
 void CandleControl::Main()
@@ -1067,7 +1067,7 @@ void CandleControl::Main()
     if (IsLockTblOn(3) || !CandleIsDrawPhase())
         return;
     if (state == CandleAnimeNormalGet())
-        SubPower(0.011f);
+        SubPower(0.011f * GetFrameTimeScale());
 }
 
 // ──────────────────────────────────────────────────────────────────────

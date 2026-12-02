@@ -194,6 +194,7 @@ int  ReiPan_InputSetStickBinding(int stick, const ReiPan_InputStickBinding *in);
 
 // Restore every binding to the built-in defaults.
 void ReiPan_InputResetBindings(void);
+void ReiPan_InputResetKeyboardBindings(void);
 
 // While suppressed, every button reads as released and every stick as centred.
 // The rebinding UI raises this for exactly as long as it is waiting for a key,

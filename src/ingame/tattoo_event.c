@@ -248,7 +248,7 @@ int TattooEvCameraMain(int rect_flg)
             w->state = 4;
             fov = TATTOO_FOV;
         }
-        if ((int)(total - w->timer) == 20)
+        if ((int)(total - w->timer) == 20 * kGameTicksPerDiscFrame)
             FadeOutReq(0x80, 0x80, 0x80, 20);
         goto set_camera;
 
@@ -269,7 +269,7 @@ int TattooEvCameraMain(int rect_flg)
         w->state = 5;
         // fall through
     case 5:
-        if (w->timer < 2.0f)
+        if (w->timer < 2.0f * kGameTicksPerDiscFrame)
         {
             w->timer += 1.0f;
         }
@@ -300,7 +300,7 @@ int TattooEvCameraMain(int rect_flg)
         break;
 
     case 8:
-        if (w->timer < 15.0f)
+        if (w->timer < 15.0f * kGameTicksPerDiscFrame)
         {
             w->timer += 1.0f;
         }
@@ -333,7 +333,7 @@ int TattooEvCameraMain(int rect_flg)
         w->state = 10;
         // fall through
     case 10:
-        if (w->timer < 1.0f)
+        if (w->timer < (float)kGameTicksPerDiscFrame)
         {
             w->timer += 1.0f;
         }

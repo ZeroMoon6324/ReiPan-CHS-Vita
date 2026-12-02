@@ -34,7 +34,7 @@
 #include "ingame/tattoo_event.h"                // TattooEvInit
 #include "main/gphase.h"                        // GetGPhaseCtrl
 #include "sdk/libvu0.h"                         // sceVu0AddVector, sceVu0SubVector
-#include "system/os/system.h"                   // GetPALMode, GetSysWrk
+#include "system/os/system.h"                   // GetFrameTimeScale, GetPALMode, GetSysWrk
 #include "graphics/effect/effect_sub.h" // CheckPointDepth
 
 // ──────────────────────────────────────────────────────────────────────
@@ -352,7 +352,7 @@ void EnemyDrawOne(ENE_WRK *ene, u_int flags)
         }
 
         if ((flags & 0x200) == 0 && (ene->flags & 0x400000) == 0)
-            ene->aura_time += 2.0f;
+            ene->aura_time += 2.0f * GetFrameTimeScale();
 
         if (ene->type == 2 || ene->dat->link[0] < 0)
             return;

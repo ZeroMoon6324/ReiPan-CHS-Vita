@@ -48,6 +48,8 @@ namespace Rml
 class Context;
 }
 
+union SDL_Event;
+
 namespace ReiPanRmlOptions
 {
 /* The backend's hooks: load the document, release it, and once per frame
@@ -55,6 +57,7 @@ namespace ReiPanRmlOptions
 bool Init(Rml::Context *context);
 void Shutdown();
 void Frame();
+bool CaptureBindingEvent(const SDL_Event &event);
 }
 #endif
 

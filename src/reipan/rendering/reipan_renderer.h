@@ -885,7 +885,8 @@ void ReiPan_RendererSetMirrorWinding(int enabled);
 void ReiPan_RendererDrawSolidQuad(const float *xy, const unsigned char *rgba);
 void ReiPan_RendererDrawSolidTriangles2D(const float *xy,
                                          const unsigned char *rgba,
-                                         int vertex_count);
+                                         int vertex_count,
+                                         const unsigned int *gs_z = nullptr);
 void ReiPan_RendererDrawLine2D(const float *xy,
                                const unsigned char *rgba,
                                float width);

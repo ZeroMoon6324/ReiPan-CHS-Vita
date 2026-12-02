@@ -16,6 +16,8 @@
 
 #include <RmlUi/Core.h>
 
+#include <SDL3/SDL_events.h>
+#include <SDL3/SDL_keyboard.h>
 #include <SDL3/SDL_log.h>
 #include <SDL3/SDL_stdinc.h>
 #include <SDL3/SDL_timer.h>
@@ -80,6 +82,7 @@ struct Row
 
     /* Action. */
     std::string action;
+    Text action_value;
     std::function<void()> run;
 
     /* Built elements, and what they show, so a refresh only touches what
@@ -168,6 +171,10 @@ struct OptionsState
     std::string shown_help;
     std::string shown_prompts;
     ReiPanRmlCommon::ConfirmDialog confirm;
+    Rml::Element *capture_dialog = nullptr;
+    Rml::Element *capture_label = nullptr;
+    std::function<void(const ReiPan_InputSource &)> capture_key;
+    Uint64 capture_deadline = 0;
     DisplaySettings pending_display{};
     DisplaySettings before_preview{};
     bool preview_window_page = false;
@@ -243,6 +250,34 @@ Row Action(const char *label, Text help, const char *action,
     row.help = std::move(help);
     row.action = action;
     row.run = std::move(run);
+    return row;
+}
+
+void CloseBindingCapture()
+{
+    g_opt.capture_key = nullptr;
+    if (g_opt.capture_dialog != nullptr)
+        g_opt.capture_dialog->SetClass("hidden", true);
+}
+
+void ApplyBindingCapture(const ReiPan_InputSource &source)
+{
+    g_opt.capture_key(source);
+    CloseBindingCapture();
+    ReiPanUi::NoteSettingsChanged();
+    ReiPanRmlCommon::PlayDecide();
+}
+
+Row KeyboardBinding(const char *label, Text value,
+                    std::function<void(const ReiPan_InputSource &)> set)
+{
+    Row row = Action(label, {}, "", [label, set = std::move(set)] {
+        g_opt.capture_key = set;
+        g_opt.capture_deadline = SDL_GetTicks() + 5000;
+        g_opt.capture_label->SetInnerRML(ReiPanRmlCommon::Escape(Translate(label)));
+        g_opt.capture_dialog->SetClass("hidden", false);
+    });
+    row.action_value = std::move(value);
     return row;
 }
 
@@ -1412,8 +1447,7 @@ Page ControlsPage()
     Row reset = When(
         Action("Reset all bindings",
                Fixed("Every key, mouse button and controller button back to "
-                     "the defaults. F1 opens the overlay, whose Settings > "
-                     "Controls rebinds them one by one."),
+                     "the defaults."),
                "Reset", [] {
                    g_opt.confirm.Open("Reset every binding to its default?", "",
                                       [] {
@@ -1443,6 +1477,125 @@ Page ControlsPage()
         EditGyro([](ReiPan_GyroSettings &s) { ReiPan_GyroDefaults(&s); });
         EditRumble([](ReiPan_HapticsSettings &s) { ReiPan_HapticsDefaults(&s); });
         ReiPan_ConfigCaptureAndSave();
+    }));
+    return page;
+}
+
+int KeyboardButtonSlot(const ReiPan_InputButtonBinding &binding)
+{
+    int available = -1;
+    for (int slot = 0; slot < REIPAN_INPUT_MAX_SOURCES; ++slot)
+    {
+        const int kind = binding.src[slot].kind;
+        if (kind == REIPAN_SRC_KEY)
+            return slot;
+        if (kind == REIPAN_SRC_NONE && available < 0)
+            available = slot;
+    }
+    return available;
+}
+
+std::string KeyboardSourceName(const ReiPan_InputSource &source)
+{
+    if (source.kind == REIPAN_SRC_KEY)
+    {
+        const char *name = SDL_GetScancodeName(static_cast<SDL_Scancode>(source.code));
+        return name != nullptr && *name != '\0' ? name : "Unbound";
+    }
+    return source.kind == REIPAN_SRC_NONE ? "Unbound" : "Controller binding";
+}
+
+Row KeyboardButtonRow(const char *label, int button)
+{
+    Row row = KeyboardBinding(label, [button] {
+        ReiPan_InputButtonBinding binding{};
+        ReiPan_InputGetButtonBinding(button, &binding);
+        const int slot = KeyboardButtonSlot(binding);
+        return slot >= 0 ? KeyboardSourceName(binding.src[slot]) : "Controller binding";
+    }, [button](const ReiPan_InputSource &source) {
+        ReiPan_InputButtonBinding binding{};
+        ReiPan_InputGetButtonBinding(button, &binding);
+        if (source.kind == REIPAN_SRC_NONE)
+        {
+            for (auto &entry : binding.src)
+            {
+                if (entry.kind == REIPAN_SRC_KEY)
+                    entry = {};
+            }
+            ReiPan_InputSetButtonBinding(button, &binding);
+            return;
+        }
+        const int slot = KeyboardButtonSlot(binding);
+        if (slot < 0)
+            return;
+        for (int i = 0; i < REIPAN_INPUT_MAX_SOURCES; ++i)
+        {
+            if (i != slot && binding.src[i].kind == REIPAN_SRC_KEY && binding.src[i].code == source.code)
+            {
+                binding.src[i] = binding.src[slot];
+                break;
+            }
+        }
+        binding.src[slot] = source;
+        ReiPan_InputSetButtonBinding(button, &binding);
+    });
+    row.enabled = [button] {
+        ReiPan_InputButtonBinding binding{};
+        ReiPan_InputGetButtonBinding(button, &binding);
+        return KeyboardButtonSlot(binding) >= 0;
+    };
+    return row;
+}
+
+Row KeyboardStickRow(const char *label, int axis, ReiPan_InputSource ReiPan_InputStickBinding::*direction)
+{
+    Row row = KeyboardBinding(label, [axis, direction] {
+        ReiPan_InputStickBinding binding{};
+        ReiPan_InputGetStickBinding(axis, &binding);
+        return KeyboardSourceName(binding.*direction);
+    }, [axis, direction](const ReiPan_InputSource &source) {
+        ReiPan_InputStickBinding binding{};
+        ReiPan_InputGetStickBinding(axis, &binding);
+        binding.*direction = source;
+        ReiPan_InputSetStickBinding(axis, &binding);
+    });
+    row.enabled = [axis, direction] {
+        ReiPan_InputStickBinding binding{};
+        ReiPan_InputGetStickBinding(axis, &binding);
+        const int kind = (binding.*direction).kind;
+        return kind == REIPAN_SRC_NONE || kind == REIPAN_SRC_KEY;
+    };
+    return row;
+}
+
+Page KeyboardPage()
+{
+    Page page{"keyboard", "Keyboard", {}};
+    auto &rows = page.rows;
+    static constexpr const char *buttons[REIPAN_PAD_BUTTON_COUNT] = {
+        "D-pad Up", "D-pad Down", "D-pad Left", "D-pad Right",
+        "Triangle", "Cross", "Square", "Circle", "L1", "L2", "R1", "R2",
+        "Start", "Select", "L3", "R3",
+    };
+    rows.push_back(Heading("Buttons"));
+    for (int button = 0; button < REIPAN_PAD_BUTTON_COUNT; ++button)
+        rows.push_back(KeyboardButtonRow(buttons[button], button));
+
+    using Stick = ReiPan_InputStickBinding;
+    rows.push_back(Heading("Movement"));
+    rows.push_back(KeyboardStickRow("Move forward", 1, &Stick::neg));
+    rows.push_back(KeyboardStickRow("Move backward", 1, &Stick::pos));
+    rows.push_back(KeyboardStickRow("Move left", 0, &Stick::neg));
+    rows.push_back(KeyboardStickRow("Move right", 0, &Stick::pos));
+    rows.push_back(Heading("Aim"));
+    rows.push_back(KeyboardStickRow("Aim up", 3, &Stick::neg));
+    rows.push_back(KeyboardStickRow("Aim down", 3, &Stick::pos));
+    rows.push_back(KeyboardStickRow("Aim left", 2, &Stick::neg));
+    rows.push_back(KeyboardStickRow("Aim right", 2, &Stick::pos));
+    rows.push_back(Heading(""));
+    rows.push_back(RestorePageDefaults([] {
+        ReiPan_InputResetKeyboardBindings();
+        ReiPanUi::NoteSettingsChanged();
     }));
     return page;
 }
@@ -1638,6 +1791,7 @@ void BuildPages()
     g_opt.pages.push_back(GraphicsPage());
     g_opt.pages.push_back(AudioPage());
     g_opt.pages.push_back(ControlsPage());
+    g_opt.pages.push_back(KeyboardPage());
     g_opt.pages.push_back(CameraPage());
     g_opt.pages.push_back(CrtPage());
 
@@ -1799,7 +1953,7 @@ std::string ValueText(const Row &row)
     case RowKind::Slider:
         return row.format(row.get_value());
     case RowKind::Action:
-        return row.action;
+        return row.action_value ? row.action_value() : row.action;
     default:
         return "";
     }
@@ -1956,6 +2110,13 @@ void HandleKey(Rml::Event &event)
 {
     const int key = event.GetParameter<int>("key_identifier", Rml::Input::KI_UNKNOWN);
     const bool shift = event.GetParameter<int>("shift_key", 0) != 0;
+    if (g_opt.capture_key)
+    {
+        if (key == Rml::Input::KI_ESCAPE)
+            CloseBindingCapture();
+        event.StopPropagation();
+        return;
+    }
     if (g_opt.confirm.HandleKey(key))
     {
         event.StopPropagation();
@@ -2058,6 +2219,26 @@ void DragTo(Row &row, float mouse_x)
 void HandlePointer(Rml::Event &event)
 {
     Rml::Element *target = event.GetTargetElement();
+    if (g_opt.capture_key)
+    {
+        if (event == Rml::EventId::Click && event.GetParameter<int>("button", 0) == 0)
+        {
+            for (; target != nullptr; target = target->GetParentNode())
+            {
+                if (target->GetId() == "capture-cancel")
+                {
+                    CloseBindingCapture();
+                    break;
+                }
+                if (target->GetId() == "capture-clear")
+                {
+                    ApplyBindingCapture({});
+                    break;
+                }
+            }
+        }
+        return;
+    }
     const float mouse_x = event.GetParameter<float>("mouse_x", 0.0f);
 
     if (event == Rml::EventId::Mouseup)
@@ -2228,7 +2409,14 @@ bool Init(Rml::Context *context)
     g_opt.pages_root = g_opt.document->GetElementById("pages");
     g_opt.help = g_opt.document->GetElementById("help");
     g_opt.prompts = g_opt.document->GetElementById("prompts");
-    if (g_opt.tabs == nullptr || g_opt.pages_root == nullptr)
+    g_opt.capture_dialog = g_opt.document->GetElementById("key-capture");
+    g_opt.capture_label = g_opt.document->GetElementById("capture-label");
+    Rml::Element *capture_note = g_opt.document->GetElementById("capture-note");
+    Rml::Element *capture_clear = g_opt.document->GetElementById("capture-clear");
+    Rml::Element *capture_cancel = g_opt.document->GetElementById("capture-cancel");
+    if (g_opt.tabs == nullptr || g_opt.pages_root == nullptr ||
+        g_opt.capture_dialog == nullptr || g_opt.capture_label == nullptr ||
+        capture_note == nullptr || capture_clear == nullptr || capture_cancel == nullptr)
     {
         SDL_Log("ReiPan RmlUi: %s is missing #tabs or #pages", kDocumentPath);
         g_opt.document->Close();
@@ -2236,6 +2424,9 @@ bool Init(Rml::Context *context)
         return false;
     }
     g_opt.confirm.Attach(g_opt.document, "confirm");
+    capture_note->SetInnerRML(ReiPanRmlCommon::Escape(UiText("Waiting for a key")));
+    capture_clear->SetInnerRML(ReiPanRmlCommon::Escape(UiText("Clear binding")));
+    capture_cancel->SetInnerRML(ReiPanRmlCommon::Escape(UiText("Cancel")));
     for (Rml::EventId id : {Rml::EventId::Keydown, Rml::EventId::Click,
                             Rml::EventId::Mouseover, Rml::EventId::Mousedown,
                             Rml::EventId::Mousemove, Rml::EventId::Mouseup})
@@ -2259,6 +2450,8 @@ void Frame()
         return;
     }
 
+    if (g_opt.capture_key && SDL_GetTicks() >= g_opt.capture_deadline)
+        CloseBindingCapture();
     UpdateDisplayPreview();
     /* Every frame, because a setting can move under the screen -- Alt+Enter,
      * the overlay -- and one that enables another greys or frees it. */
@@ -2273,6 +2466,33 @@ void Frame()
         Select(next >= 0 ? next : NextSelectable(page, page.selected, -1), true);
     }
     RefreshHelpAndPrompts();
+}
+
+bool CaptureBindingEvent(const SDL_Event &event)
+{
+    if (!g_opt.capture_key)
+        return false;
+    if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST)
+        CloseBindingCapture();
+    if (event.type != SDL_EVENT_KEY_DOWN)
+        return false;
+
+    const SDL_Scancode key = event.key.scancode;
+    if (event.key.repeat || key == SDL_SCANCODE_UNKNOWN)
+        return true;
+    if (key == SDL_SCANCODE_RETURN && (event.key.mod & SDL_KMOD_ALT) != 0)
+        return false;
+    if (key == SDL_SCANCODE_ESCAPE)
+    {
+        CloseBindingCapture();
+        return true;
+    }
+
+    if (key == SDL_SCANCODE_BACKSPACE)
+        ApplyBindingCapture({});
+    else
+        ApplyBindingCapture({REIPAN_SRC_KEY, key, 0, 0});
+    return true;
 }
 }
 
@@ -2305,6 +2525,7 @@ int ReiPan_RmlOptionsOpen(int from)
 
 void ReiPan_RmlOptionsClose(void)
 {
+    CloseBindingCapture();
     CancelDisplayPreview();
     if (g_opt.open)
         ReiPan_ConfigCaptureAndSave();

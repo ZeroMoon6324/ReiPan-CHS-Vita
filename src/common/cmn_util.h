@@ -122,7 +122,7 @@ int  NumGetDigits(int n, int min);                                      // FF3 0
 void PrintNumberDigits(int n, int x, int y, u_char alpha, int digits);  // FF3 0x0010a868: leading zeros
 void PrintNumberOrZero(int n, int x, int y, u_char alpha);              // FF3 0x0010a8b0: "0" for n <= 0
 void PrintNumberPair(int a, int b, int x, int y, int alpha, int min);   // FF3 0x0010a918: "a / b"
-void PrintNumberUnit(int n, int x, int y, int alpha, int min);          // FF3 0x0010a9e0: n and message 0x82/7
+void PrintNumberUnit(int n, int x, int y, int alpha, int min);          // FF3 0x0010a9e0: n followed by the unit
 
 // ──────────────────────────────────────────────────────────────────────
 // A two-axis menu cursor (FF3 0x0010aa88..0x0010afa8).
