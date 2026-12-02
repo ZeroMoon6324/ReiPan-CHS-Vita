@@ -54,6 +54,28 @@
 static SCRSAVER_CTRL scrsaver_ctrl;     // bss 0x3dee00
 static int scrsaver_play_ticks;
 
+struct FilmDustSample
+{
+    bool visible;
+    float x;
+    float y;
+    float scale_x;
+    float scale_y;
+    float rotation;
+};
+
+// The extra saver tick reuses the previous disc frame's film state.
+static FilmDustSample scrsaver_dust[9];
+static EFF_FILM_LINE scrsaver_lines[8];
+static float scrsaver_line_rotation[8];
+static EFF_FILM_SHAKE scrsaver_shake;
+
+static void EffFilmDustDrawFrame(float rate, u_char alp, int blend,
+                                 FilmDustSample *dust, bool advance_frame);
+static void EffFilmLineDrawFrame(const EFF_FILM_LINE *ln, u_char alp, int blend, float rot);
+static void EffFilmShakeStep(EFF_FILM_SHAKE *sh, float rate);
+static void EffFilmShakeDrawFrame(const EFF_FILM_SHAKE *sh);
+
 // The saver sheet's picture: 256x256 PSMT8 at 0x2bc0 (rdata 0x354ac0).
 static SPRT_DAT scrsaver_sprt = { 0x2005980621312bc0ull, 0, 0, 0x100, 0x100, 0, 0, 0, 0x80, 0, 0 };
 
@@ -160,6 +182,13 @@ void ScreenSaverMain(void)
             ctrl->dither_interval    = (int)(EffFilmRand01() * 120.0f) + 0x78;
             EffFilmLineInit();
             EffFilmShakeInit();
+            if (kGameTicksPerDiscFrame > 1)
+            {
+                memset(scrsaver_dust, 0, sizeof(scrsaver_dust));
+                memset(scrsaver_lines, 0, sizeof(scrsaver_lines));
+                memset(scrsaver_line_rotation, 0, sizeof(scrsaver_line_rotation));
+                memset(&scrsaver_shake, 0, sizeof(scrsaver_shake));
+            }
             scrsaver_play_ticks = 0;
             ctrl->load_status = 2;
         }
@@ -210,12 +239,37 @@ void ScreenSaverMain(void)
     }
 }
 
+static void ScreenSaverFilmNoiseDraw(u_char alpha, bool advance_frame)
+{
+    if (advance_frame && eff_wrk.stop_flg == 0)
+    {
+        for (EFF_FILM_LINE &line : scrsaver_lines)
+            EffFilmLineStep(0.007f, &line);
+    }
+
+    LangTexSend(0);
+    if (alpha == 0)
+        return;
+
+    EffFilmDustDrawFrame(0.089f, alpha, 0, scrsaver_dust, advance_frame);
+    for (int i = 0; i < 8; ++i)
+    {
+        const EFF_FILM_LINE *line = &scrsaver_lines[i];
+        if (line->life <= 0)
+            continue;
+        if (advance_frame)
+            scrsaver_line_rotation[i] = EffFilmRand01() * 4.0f - 2.0f;
+        EffFilmLineDrawFrame(line, alpha, 0, scrsaver_line_rotation[i]);
+    }
+}
+
 // FF2 ScreenSaverDraw; FF3 0x0017fdb0, from EffectControl (pass 0, before
 // the room glow). The picture dissolves by alpha test (TEST AREF = aref);
 // the more of it shows, the stronger the noise and the dither.
 void ScreenSaverDraw(void)
 {
     SCRSAVER_CTRL *ctrl = &scrsaver_ctrl;
+    const bool     advance_frame = scrsaver_play_ticks == 0;
     EFFECT_CONT    ec;
     SCRSAVER_TEX  *tex;
     float          dither_alp;
@@ -261,7 +315,10 @@ void ScreenSaverDraw(void)
         dither_alp = dither_alp * f;
         noise_alp  = (u_char)((int)(f * 64.0f) & 0xff);   // wraps once f > 4, as in the ROM
     }
-    EffFilmNoiseDraw(0.089f, 0.007f, noise_alp, noise_alp);
+    if (kGameTicksPerDiscFrame > 1)
+        ScreenSaverFilmNoiseDraw(noise_alp, advance_frame);
+    else
+        EffFilmNoiseDraw(0.089f, 0.007f, noise_alp, noise_alp);
 
     if (0.0f < dither_alp)
     {
@@ -278,7 +335,17 @@ void ScreenSaverDraw(void)
         SetDither3(&ec);
     }
 
-    EffFilmShakeDraw(ctrl->disp_time != 0 ? 0.014f : 0.0f);
+    const float shake_rate = ctrl->disp_time != 0 ? 0.014f : 0.0f;
+    if (kGameTicksPerDiscFrame > 1)
+    {
+        if (advance_frame)
+            EffFilmShakeStep(&scrsaver_shake, shake_rate);
+        EffFilmShakeDrawFrame(&scrsaver_shake);
+    }
+    else
+    {
+        EffFilmShakeDraw(shake_rate);
+    }
     if (ctrl->flicker_alpha != 0)
         EffFilmFrameCopyDraw(0.0f, 0.0f, 1.0f, 1.0f, ctrl->flicker_alpha, 1);
 }
@@ -328,11 +395,8 @@ void EffFilmShakeInit(void)
 // moved up and stretched. dx / scw keep the ROM's zero factors.
 // callcheck: rand (EffFilmRand01: ReiPan_Rand)
 // callcheck: EffFilmFrameCopyDraw is a tail jump (j) in the ROM
-void EffFilmShakeDraw(float rate)
+static void EffFilmShakeStep(EFF_FILM_SHAKE *sh, float rate)
 {
-    EFF_FILM_SHAKE *sh = &scrsaver_ctrl.shake;
-    float           s;
-
     if (sh->cnt < 1)
     {
         if (EffFilmRand01() < rate)
@@ -347,7 +411,7 @@ void EffFilmShakeDraw(float rate)
     }
     else
     {
-        s = Vu0Sinf((float)sh->cnt * 3.1415927f * 0.25f);
+        const float s = Vu0Sinf((float)sh->cnt * 3.1415927f * 0.25f);
         sh->dx    = (short)(int)(s * 0.0f);
         sh->dy    = (short)(int)(s * -85.0f);
         sh->scw   = s * 0.0f + 1.0f;
@@ -355,9 +419,19 @@ void EffFilmShakeDraw(float rate)
         sh->sch   = s + 1.0f;
         sh->alpha = (u_char)(int)(s * 180.0f);
     }
+}
 
+static void EffFilmShakeDrawFrame(const EFF_FILM_SHAKE *sh)
+{
     if (sh->cnt > 0 && sh->alpha != 0)
         EffFilmFrameCopyDraw((float)sh->dx, (float)sh->dy, sh->scw, sh->sch, sh->alpha, 1);
+}
+
+void EffFilmShakeDraw(float rate)
+{
+    EFF_FILM_SHAKE *sh = &scrsaver_ctrl.shake;
+    EffFilmShakeStep(sh, rate);
+    EffFilmShakeDrawFrame(sh);
 }
 
 // ──────────────────────────────────────────────────────────────────────
@@ -515,27 +589,41 @@ void EffFilmFrameCopyDraw(float x, float y, float scw, float sch, u_char alp, in
 // callcheck: rand (EffFilmRand01: ReiPan_Rand)
 void EffFilmDustDraw(float rate, u_char alp, int blend)
 {
+    FilmDustSample dust[9];
+    EffFilmDustDrawFrame(rate, alp, blend, dust, true);
+}
+
+static void EffFilmDustDrawFrame(float rate, u_char alp, int blend,
+                                 FilmDustSample *dust, bool advance_frame)
+{
     DISP_SPRT2 ds;
     SPRT_DAT2  sd;
     const SPRT_DAT *row;
-    float      x, y, scw, sch, rot;
     float      x0, y0, x1, y1;
     int        i;
 
     ReiPan_RendererGetViewBounds(&x0, &y0, &x1, &y1);  // PC
     for (i = 0; i < 9; i++)
     {
-        row = &eff_film_dust_sprt[i];
-        if (!(EffFilmRand01() < rate))
+        FilmDustSample &sample = dust[i];
+        if (advance_frame)
+        {
+            sample.visible = EffFilmRand01() < rate;
+            if (sample.visible)
+            {
+                sample.x = EffFilmRand01();
+                sample.y = EffFilmRand01();
+                sample.scale_x = EffFilmRand01() * 1.88f + 0.72f;
+                sample.scale_y = EffFilmRand01() * 1.88f + 0.72f;
+                sample.rotation = EffFilmRand01() * 360.0f;
+            }
+        }
+        if (!sample.visible)
             continue;
 
-        x   = x0 + EffFilmRand01() * (x1 - x0);
-        y   = y0 + EffFilmRand01() * (y1 - y0);
-        scw = EffFilmRand01();
-        sch = EffFilmRand01();
-        rot = EffFilmRand01() * 360.0f;
-        scw = scw * 1.88f + 0.72f;
-        sch = sch * 1.88f + 0.72f;
+        row = &eff_film_dust_sprt[i];
+        const float x = x0 + sample.x * (x1 - x0);
+        const float y = y0 + sample.y * (y1 - y0);
 
         sd.tex0  = 0;
         sd.u1    = (float)row->u;
@@ -553,10 +641,10 @@ void EffFilmDustDraw(float rate, u_char alp, int blend)
         ds.alpreg = eff_film_alpha_tbl[blend];
         ds.z      = 0xfff5f;
         ds.tex1   = 0x161;
-        ds.rot    = rot;
-        ds.scw    = scw;
+        ds.rot    = sample.rotation;
+        ds.scw    = sample.scale_x;
         ds.pri    = 0xa0;
-        ds.sch    = sch;
+        ds.sch    = sample.scale_y;
         ds.crx    = x;
         ds.cry    = y;
         ds.alp    = alp;
@@ -580,18 +668,19 @@ void EffFilmDustDraw(float rate, u_char alp, int blend)
 // callcheck: rand (EffFilmRand01: ReiPan_Rand)
 void EffFilmLineDraw(EFF_FILM_LINE *ln, u_char alp, int blend)
 {
+    if (ln->life > 0)
+        EffFilmLineDrawFrame(ln, alp, blend, EffFilmRand01() * 4.0f - 2.0f);
+}
+
+static void EffFilmLineDrawFrame(const EFF_FILM_LINE *ln, u_char alp, int blend, float rot)
+{
     DISP_SPRT2 ds;
     SPRT_DAT2  sd;
     const SPRT_DAT *row;
-    float      rot;
     float      x0, y0, x1, y1;
     float      x;
 
-    if (ln->life <= 0)
-        return;
-
     row = &eff_film_line_sprt[ln->type];
-    rot = EffFilmRand01() * 4.0f - 2.0f;
 
     ReiPan_RendererGetViewBounds(&x0, &y0, &x1, &y1);  // PC
     x = x0 + ln->x * ((x1 - x0) / 640.0f);              // PC
