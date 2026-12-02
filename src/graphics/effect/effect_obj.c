@@ -6733,7 +6733,7 @@ static int EffHazeFlashDraw(float *pos, int cnt)
 // Kind 8: the lens flare (FF2 SetRenzFlare, split in three)
 // ──────────────────────────────────────────────────────────────────────
 
-// The flare's flicker, redrawn every frame effects run (sdata 0x36e5f0).
+// The flare's flicker, shared by the original draw paths (sdata 0x36e5f0).
 static float EffRenzFlareFlicker;
 
 // The nine ghosts (data 0x3537e8; FF2 kept the same values in a local
@@ -6835,7 +6835,9 @@ static float EffRenzFlareMain(float strength, float flicker, float *pos, float *
     for (i = 0; i < 4; i++)             // vmulx.xyzw
         pos1[i] *= inv;
 
-    if (eff_wrk.stop_flg == 0)
+    // Keep sampling on disc-frame ticks while projecting and drawing every tick.
+    const bool sample_flicker = flicker == 0.0f || GetSysWrk()->count % kGameTicksPerDiscFrame == 0;
+    if (eff_wrk.stop_flg == 0 && sample_flicker)
         flicker = EffRand01() * 0.00999999046f + 0.25f;            // rdata 0x36e61c / 0x36e620 / 0x36e624
 
     f = rx * ry * flicker * strength;
