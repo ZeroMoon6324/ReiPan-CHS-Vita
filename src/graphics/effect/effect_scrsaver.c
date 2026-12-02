@@ -69,6 +69,13 @@ static FilmDustSample scrsaver_dust[9];
 static EFF_FILM_LINE scrsaver_lines[8];
 static float scrsaver_line_rotation[8];
 static EFF_FILM_SHAKE scrsaver_shake;
+static FilmDustSample eff_film_noise_dust[9];
+static float eff_film_noise_line_rotation[8];
+static u_int eff_film_noise_frame = (u_int)-1;
+// The last disc frame EffFilmShakeDraw stepped on.  That path serves kind
+// 0x11 (the boss screen table), which the host calls every game tick; the
+// ROM calls it once per disc frame.
+static u_int scrsaver_shake_frame = (u_int)-1;
 
 static void EffFilmDustDrawFrame(float rate, u_char alp, int blend,
                                  FilmDustSample *dust, bool advance_frame);
@@ -361,26 +368,51 @@ void EffFilmLineInit(void)
 
     for (i = 0; i < 8; i++)
         memset(&scrsaver_ctrl.line[i], 0, sizeof(EFF_FILM_LINE));
+    memset(eff_film_noise_dust, 0, sizeof(eff_film_noise_dust));
+    memset(eff_film_noise_line_rotation, 0,
+           sizeof(eff_film_noise_line_rotation));
+    eff_film_noise_frame = (u_int)-1;
 }
 
 // FF3 0x001800c0: the lines move unless the effects are stopped, then the
 // language pack's sheet 0 goes to the GS and the dust / lines draw.
 void EffFilmNoiseDraw(float dust_rate, float line_rate, u_char dust_alp, u_char line_alp)
 {
-    int i;
-
-    if (eff_wrk.stop_flg == 0)
+    const u_int frame = GetSysWrk()->count / kGameTicksPerDiscFrame;
+    const bool  advance_frame = frame != eff_film_noise_frame;
+    if (advance_frame)
     {
-        for (i = 0; i < 8; i++)
-            EffFilmLineStep(line_rate, &scrsaver_ctrl.line[i]);
+        eff_film_noise_frame = frame;
+    }
+
+    if (advance_frame && eff_wrk.stop_flg == 0)
+    {
+        for (EFF_FILM_LINE &line : scrsaver_ctrl.line)
+            EffFilmLineStep(line_rate, &line);
     }
     LangTexSend(0);
     if (dust_alp != 0)
-        EffFilmDustDraw(dust_rate, dust_alp, 0);
+    {
+        EffFilmDustDrawFrame(dust_rate, dust_alp, 0, eff_film_noise_dust,
+                             advance_frame);
+    }
     if (line_alp != 0)
     {
-        for (i = 0; i < 8; i++)
-            EffFilmLineDraw(&scrsaver_ctrl.line[i], line_alp, 0);
+        for (int i = 0; i < 8; ++i)
+        {
+            const EFF_FILM_LINE &line = scrsaver_ctrl.line[i];
+            if (line.life <= 0)
+            {
+                continue;
+            }
+            if (advance_frame)
+            {
+                eff_film_noise_line_rotation[i] =
+                    EffFilmRand01() * 4.0f - 2.0f;
+            }
+            EffFilmLineDrawFrame(&line, line_alp, 0,
+                                 eff_film_noise_line_rotation[i]);
+        }
     }
 }
 
@@ -430,7 +462,16 @@ static void EffFilmShakeDrawFrame(const EFF_FILM_SHAKE *sh)
 void EffFilmShakeDraw(float rate)
 {
     EFF_FILM_SHAKE *sh = &scrsaver_ctrl.shake;
-    EffFilmShakeStep(sh, rate);
+    const u_int     frame = GetSysWrk()->count / kGameTicksPerDiscFrame;
+    // The ROM rolls the rate once per disc frame.  At native 60 Hz this call
+    // runs every game tick; stepping only on the disc frame keeps the
+    // probability per second and the four-frame pulse duration the same.  A
+    // second call in the same tick (an extra present) only redraws the state.
+    if (frame != scrsaver_shake_frame)
+    {
+        scrsaver_shake_frame = frame;
+        EffFilmShakeStep(sh, rate);
+    }
     EffFilmShakeDrawFrame(sh);
 }
 
