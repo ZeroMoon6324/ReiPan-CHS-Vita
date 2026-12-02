@@ -74,6 +74,8 @@ struct BUTTERFLY_DISP                   /* 0x80 on the EE */
     /* 0x6c */ int              Count;
     /* 0x70 */ int              Type;           // preset, MoveType 1 only
     /* 0x74 */ int              Id;             // MoveType 1 only
+    // Host: random brightness held until the next effect update.
+    float GlowStrength;
 };
 static_assert(offsetof(BUTTERFLY_DISP, Target) == 0x20, "BUTTERFLY_DISP.Target");
 static_assert(offsetof(BUTTERFLY_DISP, Rot) == 0x30, "BUTTERFLY_DISP.Rot");
@@ -131,9 +133,8 @@ void EffectButterflyAllChangeTarget(float *target);         // FF3 0x0015aba0: n
 int  EffectButterflyNumGet(void);               // FF3 0x0015ac20: butterflies alive, both kinds
 BUTTERFLY_TARGET_PARAMETER *EffectButterflyTargetParameterPtrGetPublic(int type);  // FF3 0x0015ac50: no clamp
 
-// The trail motes: their own list and per-frame pass.
+// The trail motes: their own list, drawn and stepped by EffectButterflyMain.
 void EffectButterflyParticleInit(void);         // FF3 0x0015ac68
-void EffectButterflyParticleMain(void);         // FF3 0x0015ac88
 void EffectButterflyParticleAllCut(void);       // FF3 0x0015b2b8
 
 #endif /* _GRAPHICS_EFFECT_EFFECT_BUTTERFLY_H */

@@ -422,9 +422,10 @@ static void SetEffects_NEGA(EFFECT_CONT *ec, int fl, va_list *ap)
     ec->dat.uc8[3] = (u_char)va_arg(*ap, int);
     if (fl & 4)
     {
-        ec->in = va_arg(*ap, u_int);
-        ec->keep = va_arg(*ap, u_int);
-        ec->out = va_arg(*ap, u_int);
+        // Timed negative flashes use disc frames. The envelope runs every game tick.
+        ec->in = va_arg(*ap, u_int) * kGameTicksPerDiscFrame;
+        ec->keep = va_arg(*ap, u_int) * kGameTicksPerDiscFrame;
+        ec->out = va_arg(*ap, u_int) * kGameTicksPerDiscFrame;
         ec->cnt = 0;
         ec->flow = EffFlowStart(ec->in, ec->keep, ec->out);
         return;
@@ -946,7 +947,6 @@ static void EffectInPhoto(EFFECT_CONT *ecm, int PDeformBlurFlg)
     EffectTorch2BigFreaMain();
     EffectZSort(PDeformBlurFlg);
     EffectButterflyMain();
-    EffectButterflyParticleMain();
     EffAreaPartExec();
     EffRainExec();
     EffDropExec();

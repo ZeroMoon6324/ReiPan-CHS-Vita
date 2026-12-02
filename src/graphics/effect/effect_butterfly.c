@@ -29,6 +29,7 @@
 #include "ingame/plyr/player.h"         // PLYR_WRK
 #include "reipan/os/reipan_rand.h"      // ReiPan_Rand, REIPAN_RAND_MAXF
 #include "system/eeiop/cd_file_dat.h"   // BUTTERFLY_MDL_PK4, BUTTERFLY_MOT_PK4
+#include "system/os/system.h"          // kGameTicksPerDiscFrame
 
 // ──────────────────────────────────────────────────────────────────────
 // Data
@@ -58,6 +59,7 @@ static GRA3DLIGHTDATA ButterflyLight;
 
 BUTTERFLY_DISP_CTRL     ButterFlyDispCtrl;      // bss 0x399f80
 BUTTERFLY_PARTICLE_CTRL ButterFlyParticleCtrl;  // bss 0x399f90
+static int butterfly_ticks;
 
 // Set3DPosTexure2 registers (TEX1, ALPHA, ZBUF, TEST, CLAMP, the strip's
 // GIF tag): the glow adds (ALPHA 0x48, rdata 0x3527c8), the motes blend
@@ -101,6 +103,7 @@ static void EffectButterflyParticleReq(float alpha, SINGLE_LINK_LIST *list, floa
 static void EffectButterflyParticleReqAdjustParam(float alpha, SINGLE_LINK_LIST *list,
                                                   float *pos, float *rot);
 static void ButterflyParticleOneDraw(float rot_x, float rot_y, BUTTERFLY_PARTICLE *part);
+static void EffectButterflyParticleMain(bool advance);
 static int  ButterflyParticleUpdate(BUTTERFLY_PARTICLE *part);
 
 // The ROM's rsqrt normalise (vmul.xyz / vaddy.x / vaddz.x / vrsqrt /
@@ -122,6 +125,7 @@ static inline void ButterflyNormalizeXYZ(float *out, const float *v)
 // FF3 0x00159188
 void EffectButterflyInit(void)
 {
+    butterfly_ticks = 0;
     int i;
 
     SingleLinkListInit(&ButterFlyDispCtrl.ButterflyList, sizeof(BUTTERFLY_DISP));     // FF3: 0x80
@@ -218,6 +222,13 @@ void EffectButterflyMain(void)
     float           dx, dz, dist;
     float           fade;
 
+    // Draw the current state throughout the disc frame. Advance both lists
+    // after its last game tick to retain the original draw-before-update order.
+    const bool begin_frame = butterfly_ticks == 0;
+    const bool advance = ++butterfly_ticks == kGameTicksPerDiscFrame;
+    if (advance)
+        butterfly_ticks = 0;
+
     cell = SingleLinkListBeginCell(&ButterFlyDispCtrl.ButterflyList);
 
     cam = gra3dGetCamera();
@@ -246,21 +257,27 @@ void EffectButterflyMain(void)
         }
         fade *= bfly->AlphaRate;
 
-        EffectDrawButterflyFrea(rot_x, rot_y, pos, (u_char)(int)((ButterflyRand() * 10.0f + 8.0f) * fade));
+        if (begin_frame || bfly->GlowStrength == 0.0f)
+            bfly->GlowStrength = ButterflyRand() * 10.0f + 8.0f;
+        EffectDrawButterflyFrea(rot_x, rot_y, pos, (u_char)(int)(bfly->GlowStrength * fade));
         EffectDrawButterflyOne(bfly->mdl, &ButterflyLight, (u_char)(int)(fade * 128.0f));
 
-        if (EffectButterflyUpdate(bfly) == 0)
+        if (advance)
         {
-            ButterflyDelete(&ButterFlyDispCtrl.ButterflyList, cell);
-        }
-        else if (ButterflyRand() * 20.0f <= 1.0f)
-        {
-            EffectButterflyParticleReqAdjustParam(fade, &ButterFlyParticleCtrl.ParticleList,
-                                                  pos, bfly->Rot);
+            if (EffectButterflyUpdate(bfly) == 0)
+            {
+                ButterflyDelete(&ButterFlyDispCtrl.ButterflyList, cell);
+            }
+            else if (ButterflyRand() * 20.0f <= 1.0f)
+            {
+                EffectButterflyParticleReqAdjustParam(fade, &ButterFlyParticleCtrl.ParticleList,
+                                                      pos, bfly->Rot);
+            }
         }
 
         cell = next;
     }
+    EffectButterflyParticleMain(advance);
 }
 
 // MoveType 0 / 1; anything else ends the butterfly.
@@ -829,7 +846,7 @@ void EffectButterflyParticleInit(void)
 }
 
 // FF3 0x0015ac88
-void EffectButterflyParticleMain(void)
+static void EffectButterflyParticleMain(bool advance)
 {
     SLL_CELL           *cell;
     SLL_CELL           *next;
@@ -848,7 +865,7 @@ void EffectButterflyParticleMain(void)
         next = cell->pNext;
 
         ButterflyParticleOneDraw(rot_x, rot_y, part);
-        if (ButterflyParticleUpdate(part) == 0)
+        if (advance && ButterflyParticleUpdate(part) == 0)
             SingleLinkListRemove(&ButterFlyParticleCtrl.ParticleList, cell);
 
         cell = next;

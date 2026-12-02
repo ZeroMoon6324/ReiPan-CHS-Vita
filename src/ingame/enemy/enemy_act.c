@@ -866,6 +866,19 @@ void EJobC06(ENEALG_WRK *alg)
     u_short t = EaGetU16(alg);
 
     EaNext(alg);
+#if defined(REIPAN_SLPS_25544_CHS) && defined(REIPAN_NATIVE_60_HZ)
+    // Reika's action 2 consumes this counter once per disc-frame C02 wait.
+    // The original 450 is already the number of passes through that loop.
+    if (n == 1 && t == 450 && alg->cur == alg->comm_add_top + 0x2309 && GetPALMode() == 0)
+    {
+        const ENE_WRK *ene = EaEne(alg);
+        if (ene->type == 0 && ene->id == 244 && ene->cmn->kind == 0x20 && ene->act_no == 2)
+        {
+            alg->loop[n] = (float)t;
+            return;
+        }
+    }
+#endif
     alg->loop[n] = (float)t / GetFrameTimeScale();
 }
 
