@@ -95,6 +95,7 @@ static int  lantern_effect_on;                      // sdata gp-0x5ac (EffLanter
 static GameModel   *lantern_mdl;                    // sdata gp-0x5a8 (EffLanternMdlLoad)
 static LANTERN_SLOT lantern_slot[2];                // bss 0x3a7900
 static G3DLIGHT     lantern_light;                  // bss 0x3a7890 (EffLanternInit; no other reader found yet)
+static int          lantern_frame_ticks;
 
 // The room glow's two work frames (sdata 0x36e240, gp-0x52b0): block
 // addresses of 320 x 448 PSMCT24 buffers past the two display frames.
@@ -2049,7 +2050,7 @@ static void EffKind1EDraw(float rate, float *pos, float **cnt)
 // The four parts: each on its circle at angle ang_scale * (t + ang_phase),
 // radius, size and alpha on their own sine curves of t = cnt * 2pi / period
 // - pi; a 3D sprite of lang_effdat 2 (parts 0, 1) or 4 (parts 2, 3), size x10.
-// The counters run 0..period unless effects are frozen.
+// The counters run 0..period in original gameplay frames unless effects are frozen.
 // FF3 0x002b1fe0.
 
 static void EffKind1EDrawParts(float rate, sceVu0FMATRIX mat, float *pos, float **cnt)
@@ -2095,7 +2096,7 @@ static void EffKind1EDrawParts(float rate, sceVu0FMATRIX mat, float *pos, float 
 
         if (eff_wrk.stop_flg == 0)
         {
-            *cnt[i] += 1.0f;
+            *cnt[i] += GetFrameTimeScale();
             if (part->period < *cnt[i])
                 *cnt[i] = 0.0f;
         }
@@ -3836,7 +3837,7 @@ void LANTERN_CTRL::Step()
 // Waits for both files, then runs while the lantern effect is enabled.
 // FF3 0x00167a38.
 
-void LANTERN_CTRL::Exec()
+void LANTERN_CTRL::Exec(bool advance_frame)
 {
     if (state == 0)
     {
@@ -3846,7 +3847,7 @@ void LANTERN_CTRL::Exec()
             Start();
         }
     }
-    else if (state == 1 && lantern_effect_on != 0)
+    else if (state == 1 && lantern_effect_on != 0 && advance_frame)
     {
         Step();
     }
@@ -3860,6 +3861,7 @@ void EffLanternInit(void)
 {
     int i;
 
+    lantern_frame_ticks = 0;
     for (i = 0; i < 2; i++)
         memset(&lantern_slot[i], 0, sizeof(LANTERN_SLOT));
     g3dutilSetLightDefault(&lantern_light, 1);
@@ -3870,12 +3872,16 @@ void EffLanternInit(void)
 
 void EffLanternExec(void)
 {
+    const bool advance_frame = ++lantern_frame_ticks >= kGameTicksPerDiscFrame;
     int i;
+
+    if (advance_frame)
+        lantern_frame_ticks = 0;
 
     for (i = 0; i < 2; i++)
     {
         if (lantern_slot[i].ctrl != nullptr)
-            lantern_slot[i].ctrl->Exec();
+            lantern_slot[i].ctrl->Exec(advance_frame);
     }
 }
 
@@ -7529,9 +7535,11 @@ static void EffKind1DTrailClear(SINGLE_LINK_LIST *list)
 // positions (pos itself without a trail).
 // FF3 0x0016fc08.
 
-static void EffKind1DTrailPush(int no, float *pos, float *out, SINGLE_LINK_LIST *list)
+static void EffKind1DTrailGetBase(int no, float *pos, float *out, SINGLE_LINK_LIST *list,
+                                  bool advance_frame)
 {
     const KIND1D_PARAM *prm = EffKind1DGetParam((u_int)no);
+    SLL_CELL *cell;
 
     if (prm->TrailLen == 0)
     {
@@ -7541,10 +7549,18 @@ static void EffKind1DTrailPush(int no, float *pos, float *out, SINGLE_LINK_LIST 
         out[3] = pos[3];
         return;
     }
-    if ((u_int)prm->TrailLen < SingleLinkListRegCount(list))
-        SingleLinkListRemoveBegin(list);
-    SingleLinkListAddEnd(list, pos);
-    memcpy(out, SingleLinkListCellBodyPtr(SingleLinkListBeginCell(list)), sizeof(sceVu0FVECTOR));
+    if (advance_frame)
+    {
+        if ((u_int)prm->TrailLen < SingleLinkListRegCount(list))
+            SingleLinkListRemoveBegin(list);
+        SingleLinkListAddEnd(list, pos);
+    }
+
+    cell = SingleLinkListBeginCell(list);
+    if (cell != nullptr)
+        memcpy(out, SingleLinkListCellBodyPtr(cell), sizeof(sceVu0FVECTOR));
+    else
+        memcpy(out, pos, sizeof(sceVu0FVECTOR));
 }
 
 // Where a particle of the given life hangs: at the owner's pos until it is
@@ -7607,6 +7623,7 @@ static void EffKind1DWrkInit(KIND1D_WRK *wrk, float *pos, float *rot, int v, int
     wrk->WindCnt = 0;
     wrk->WindPhase = 0;
     wrk->Num = 0;
+    wrk->FrameTicks = kGameTicksPerDiscFrame - 1;
 }
 
 // Kind 0x1d: the work (and for records 6 / 7 the trail) on the first frame,
@@ -8036,6 +8053,7 @@ static KIND1D_WRK *EffKind1DCtrl(float rate, KIND1D_WRK *wrk, SINGLE_LINK_LIST *
     int i;
     int k;
     int c;
+    bool advance_frame;
 
     if (wrk == nullptr)
         return nullptr;
@@ -8053,6 +8071,10 @@ static KIND1D_WRK *EffKind1DCtrl(float rate, KIND1D_WRK *wrk, SINGLE_LINK_LIST *
             return wrk;
         mode = 2;
     }
+
+    advance_frame = ++wrk->FrameTicks >= kGameTicksPerDiscFrame;
+    if (advance_frame)
+        wrk->FrameTicks = 0;
 
     pCam = gra3dGetCamera();
     campos = gra3dcamGetPosition();
@@ -8091,7 +8113,7 @@ static KIND1D_WRK *EffKind1DCtrl(float rate, KIND1D_WRK *wrk, SINGLE_LINK_LIST *
     {
         if (rate == 0.0f)
             EffKind1DTrailClear(list);
-        EffKind1DTrailPush(wrk->No, wrk->pPos, base, list);
+        EffKind1DTrailGetBase(wrk->No, wrk->pPos, base, list, advance_frame || rate == 0.0f);
     }
     else if (mode == 2)
     {
@@ -8211,7 +8233,7 @@ static KIND1D_WRK *EffKind1DCtrl(float rate, KIND1D_WRK *wrk, SINGLE_LINK_LIST *
         }
     }
 
-    if (eff_wrk.stop_flg == 0)
+    if (advance_frame && eff_wrk.stop_flg == 0)
     {
         EffKind1DEmit(wrk);
         EffKind1DGetWind(wind, wrk);
@@ -8882,6 +8904,17 @@ static int EffLampFlickerTri(int cnt, int half, int a, int b)
 // callcheck: sceVu0UnitMatrix (the ROM rotates data 0x3293c0)
 // callcheck: NormalizeAngle, sceVu0RotMatrixX, sceVu0RotMatrixY (in EffLampFaceMatrix)
 
+static int EffLampAdvanceFlicker(u_int *frame_phase, int last_frame)
+{
+    const u_int period = (u_int)(last_frame + 1) << 16;
+
+    *frame_phase += (u_int)(GetFrameTimeScale() * 65536.0f);
+    if (*frame_phase >= period)
+        *frame_phase = 0;
+
+    return (int)(*frame_phase >> 16);
+}
+
 static void EffLampDrawAdd(EFF_LAMP *lamp, u_long *regs)
 {
     sceVu0FMATRIX m;
@@ -8893,19 +8926,17 @@ static void EffLampDrawAdd(EFF_LAMP *lamp, u_long *regs)
     u_char r1 = 100, g1 = 0x7b, b1 = 0xea;      // effdat 8
     u_char a0, a1;
 
-    if (++lamp->Flk[0] > 0x9a)
-        lamp->Flk[0] = 0;
-    if (++lamp->Flk[1] > 0x2c)
-        lamp->Flk[1] = 0;
-    if (++lamp->Flk[2] > 0x8e)
-        lamp->Flk[2] = 0;
-    if (++lamp->Flk[3] > 0x4a)
-        lamp->Flk[3] = 0;
+    int flicker[4];
 
-    size0 = (float)EffLampFlickerTri(lamp->Flk[0], 0x4d, 0x16, 0x16) / 100.0f;   // rdata 0x36eaac
-    size1 = (float)EffLampFlickerTri(lamp->Flk[1], 0x16, 0x3b, 0x50) / 100.0f;
-    a0 = (u_char)EffLampFlickerTri(lamp->Flk[2], 0x47, 0x20, 0x44);
-    a1 = (u_char)EffLampFlickerTri(lamp->Flk[3], 0x25, 0x19, 0x3b);
+    flicker[0] = EffLampAdvanceFlicker(&lamp->Flk[0], 0x9a);
+    flicker[1] = EffLampAdvanceFlicker(&lamp->Flk[1], 0x2c);
+    flicker[2] = EffLampAdvanceFlicker(&lamp->Flk[2], 0x8e);
+    flicker[3] = EffLampAdvanceFlicker(&lamp->Flk[3], 0x4a);
+
+    size0 = (float)EffLampFlickerTri(flicker[0], 0x4d, 0x16, 0x16) / 100.0f;   // rdata 0x36eaac
+    size1 = (float)EffLampFlickerTri(flicker[1], 0x16, 0x3b, 0x50) / 100.0f;
+    a0 = (u_char)EffLampFlickerTri(flicker[2], 0x47, 0x20, 0x44);
+    a1 = (u_char)EffLampFlickerTri(flicker[3], 0x25, 0x19, 0x3b);
 
     cam_pos = gra3dcamGetPosition();
     pCam = gra3dGetCamera();

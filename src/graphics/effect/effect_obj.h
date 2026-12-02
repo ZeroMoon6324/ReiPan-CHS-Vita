@@ -358,7 +358,7 @@ struct LANTERN_CTRL                     /* 0x120 on the EE */
     ~LANTERN_CTRL();                                                    // FF3 0x001676d8 (LanternCtrlRelease; twin 0x00167630)
     void Respawn(LANTERN *l);                                           // FF3 0x00167780 (LanternRespawn)
     void Start();                                                       // FF3 0x00167890 (LanternCtrlStart)
-    void Exec();                                                        // FF3 0x00167a38 (LanternCtrlExec)
+    void Exec(bool advance_frame);                                       // FF3 0x00167a38 (LanternCtrlExec)
     void Step();                                                        // FF3 0x00167ac8 (LanternCtrlStep)
 
     /* 0x000 */ int   state;            // 0 waiting for the files, 1 running
@@ -594,6 +594,7 @@ struct KIND1D_WRK
     /* 0x2814 */ int    Id;             // SetEffects' v (ec->dat.i32[1]); EffKind1DCutId's key
     /* 0x2818 */ short  Num;            // live particles
     /* 0x281a */ short  No;             // parameter record
+    /* host tail */ int FrameTicks;      // subframe state; the EE allocation has unused tail space
 };
 static_assert(offsetof(KIND1D_WRK, pPos) == 0x2800, "KIND1D_WRK.pPos");
 static_assert(offsetof(KIND1D_WRK, WindCnt) == 0x2800 + 3 * sizeof(float *), "KIND1D_WRK.WindCnt (EE 0x280c)");
@@ -702,7 +703,7 @@ struct EFF_LAMP                         /* 0x40 (list element size) */
     /* 0x10 */ int    State;            // normal lamp: 0 dark (wait), 1 fading in, 2 fading out
     /* 0x14 */ float  Rot;              // normal lamp: the glow's spin, +-pi
     /* 0x18 */ float  Cnt;              // normal lamp: frames into State
-    /* 0x1c */ int    Flk[4];           // additive lamp: counters wrapping at 154, 44, 142, 74
+    /* 0x1c */ u_int  Flk[4];          // additive lamp: 16.16 frame counters, integer display phases at high word
     /* 0x2c */ int    Id;               // the map effect's put number
     /* 0x30 */ int    AddBlend;         // 1: ALPHA 0x48 (additive) and EffLampDrawAdd
     /* 0x34 */ u_char _34[0x0c];        // not written by EffLampReq
