@@ -418,8 +418,8 @@ static void EffSQHostQuad(u_long tex0, u_long tex1, int x0, int x1, int y0, int 
     {
         xy[i * 2 + 0] = (float)((i & 1) ? x1 : x0) / 16.0f - EFF_GS_ORG + EFF_CX;
         xy[i * 2 + 1] = (float)((i / 2) ? y1 : y0) / 16.0f - EFF_GS_ORG + EFF_CY;
-        uv[i * 2 + 0] = (float)((i & 1) ? tw - 8 : 8) / 16.0f;
-        uv[i * 2 + 1] = (float)((i / 2) ? th - 8 : 8) / 16.0f;
+        uv[i * 2 + 0] = (i & 1) ? (float)tw - 0.5f : 0.5f;
+        uv[i * 2 + 1] = (i / 2) ? (float)th - 0.5f : 0.5f;
     }
     ReiPan_RendererSetGs2dDepth((u_int)z > 0xffffu ? 0xffffu : (u_int)z);
     ReiPan_RendererDrawTexturedQuad((const sceGsTex0 *)&tex0, (const sceGsTex1 *)&tex1,
