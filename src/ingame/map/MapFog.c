@@ -439,22 +439,36 @@ void MapFogProc(int area_no, int floor)
         MapFogFlg      &= ~MAPFOG_F_HOLD;
     }
 
+    const bool frame_tick = (GetSysWrk()->count % kGameTicksPerDiscFrame) == 0;
+
     if ((MapFogFlg & MAPFOG_F_EVENT) == 0)
     {
-        dx = pos[0] - MapFogBfoCam[0];
-        dz = pos[2] - MapFogBfoCam[2];
-
-        if ((int)sqrtf(dx * dx + dz * dz) >= MAPFOG_CUT_DIST || (MapFogFlg & MAPFOG_F_CHANGE))
+        // One disjoint sample per original 30 Hz frame: compare with the last
+        // boundary sample, then refresh it below. Finder changes stay immediate.
+        if (MapFogFlg & MAPFOG_F_CHANGE)
         {
             MapFogSetNowDat(area_no, floor, pos);
         }
-        else if (MapFogRect == nullptr || HcBaseIsInRectXZ(pos, MapFogRect) == 0)
+        else if (frame_tick)
         {
-            MapFogAnimNowDat(area_no, floor, pos);
+            dx = pos[0] - MapFogBfoCam[0];
+            dz = pos[2] - MapFogBfoCam[2];
+
+            if (dx * dx + dz * dz >= (float)(MAPFOG_CUT_DIST * MAPFOG_CUT_DIST))
+            {
+                MapFogSetNowDat(area_no, floor, pos);
+            }
+            else if (MapFogRect == nullptr || HcBaseIsInRectXZ(pos, MapFogRect) == 0)
+            {
+                MapFogAnimNowDat(area_no, floor, pos);
+            }
         }
     }
 
-    memcpy(MapFogBfoCam, pos, sizeof(MapFogBfoCam));
+    if (frame_tick)
+    {
+        memcpy(MapFogBfoCam, pos, sizeof(MapFogBfoCam));
+    }
 
     if (MapFogFlg & MAPFOG_F_ANIM)
     {
