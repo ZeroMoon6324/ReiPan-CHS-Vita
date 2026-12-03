@@ -43,6 +43,7 @@
 #include "sdk/libgraph.h"                       // SCE_GS_*
 #include "system/eeiop/cd_file_dat.h"           // FOOT_44_0_SUIMEN_BD_BD
 #include "system/os/system.h"                   // GetFrameTimeScale
+
 #include <libvu0.h>
 #include <stdint.h>                             // intptr_t
 
@@ -870,7 +871,13 @@ void IgEffectStoryMainScreenEffectReq(SCREEN_EFFECT_PARAMETER *prm)
 
     if ((u_int)(prm->Dither - 1) < 8 && EffectIsSlotNo(2) == 0)
     {
-        SetEffects(2, 1, prm->Dither, (double)(float)prm->DitherAlpha, (double)(float)prm->DitherSpeed,
+        // The table's speed is in disc frames and SubDither3/4 add it once
+        // per draw, which the host runs every game tick.  Convert it here so
+        // the table look (table 9's type 3 is the final battle's) keeps the
+        // ROM's phase rate instead of running at native 60 Hz's double rate.
+        const float dither_speed = (float)prm->DitherSpeed * GetFrameTimeScale();
+
+        SetEffects(2, 1, prm->Dither, (double)(float)prm->DitherAlpha, (double)dither_speed,
                    prm->DitherAlphaMax, prm->DitherColorMax);
     }
 

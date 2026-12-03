@@ -818,6 +818,29 @@ void ReiPan_RendererDrawTexturedQuad(const sceGsTex0 *tex0,
                                      unsigned char g,
                                      unsigned char b,
                                      unsigned char a);
+
+/* Exact FF3 SubDither3 GS ALPHA=0x41 composite (types 3/4/5).
+ *
+ * The three passes are evaluated in order in one shader against a capture of
+ * the live scene, using the GS's integer equation
+ * C_out = clamp8(Cd + ((Cd - Cs) * As >> 7)) per pass.  Fixed-function blend
+ * cannot express A=Cd, B=Cs, C=As, D=Cd in one pass, and splitting it across
+ * two UNORM passes clips the intermediate.  uv0..uv2 are the DISP_SPRT2 UV
+ * registers (1/16 texel); alpha0..2 the three vertex alphas.  Returns 0 while
+ * the capture slot is being allocated, in which case the caller must skip the
+ * dither draws rather than fall back to an approximate blend. */
+int ReiPan_RendererDrawDither0x41(const sceGsTex0 *tex0,
+                                  const sceGsTex1 *tex1,
+                                  const float *xy,
+                                  const float *uv0,
+                                  const float *uv1,
+                                  const float *uv2,
+                                  unsigned char r,
+                                  unsigned char g,
+                                  unsigned char b,
+                                  unsigned char alpha0,
+                                  unsigned char alpha1,
+                                  unsigned char alpha2);
 /* The same quad, honouring the GS CLAMP register the sprite carries.
  *
  * WMS/WMT 0 is REPEAT, and effect_scr.c's SubDither3/SubDither4 are the only

@@ -104,6 +104,15 @@ cbuffer MikuPanUniforms : register(b0, REIPAN_UNIFORM_SPACE)
     float4 uShadowPlane;
     float4 uShadowLight;
     float4 uShadowEye;
+
+    // Exact GS ALPHA=0x41 dither compositing (dither0x41.frag only).  Each
+    // uDither041UvN is the pass's (u0, v0, u1, v1) in normalised sheet UVs;
+    // uDither041Meta holds the three passes' 8-bit vertex alpha (xyz) and the
+    // number of passes in w.  Appended for the same reason as uAlphaTest.
+    float4 uDither041Uv0;
+    float4 uDither041Uv1;
+    float4 uDither041Uv2;
+    float4 uDither041Meta;
 };
 
 // GS alpha test.  Returns true when the fragment should be thrown away, which

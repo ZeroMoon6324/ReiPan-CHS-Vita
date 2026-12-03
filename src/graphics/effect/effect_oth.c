@@ -44,6 +44,7 @@
 #include "common/vu0math.h"             // Vu0Sinf, GetTrgtRot
 #include "common/SingleLinkList.h"      // SingleLinkListInit / AddEnd / Remove / CellBodyPtr
 #include "system/os/system.h"           // GetSysWrk, GetPALMode, GetFrameTimeScale
+
 #include "system/os/eecdvd.h"           // LoadReq, IsLoadEnd
 #include "system/eeiop/cddat.h"         // GetFileSize
 #include "system/eeiop/cd_file_dat.h"   // SORA_PK4
@@ -2075,6 +2076,50 @@ void SubDither3(int type, float alp, float spd, u_char alpmx, u_char colmx)
     ds.b      = b;
 
     ReiPan_RendererFilmGrainBegin(alpmx, colmx);    // PC
+
+    /*
+     * Types 3/4/5 use GS ALPHA=0x41 (A=Cd, B=Cs, C=As, D=Cd).  No fixed
+     * function host blend state expresses that in one pass, and two UNORM
+     * passes clip the intermediate colour, so the three passes are handed to
+     * the renderer together and evaluated exactly in one shader against a
+     * capture of the live scene.  Type 6's 0x49 and the remaining types keep
+     * the original per-pass path below.
+     */
+    if (alpreg == 0x41)
+    {
+        float uv0[4], uv1[4], uv2[4], xy[8];
+        float x0, y0, x1, y1;
+        u_char alp0 = (u_char)(int)((Vu0Sinf((dither3_cnf * 3.1415927f) / 180.0f) + 1.0f) * alp);
+        u_char alp1 = (u_char)(int)((Vu0Sinf(((dither3_cnf + 120.0f) * 3.1415927f) / 180.0f) + 1.0f) * alp);
+        u_char alp2 = (u_char)(int)((Vu0Sinf(((dither3_cnf + 240.0f) * 3.1415927f) / 180.0f) + 1.0f) * alp);
+
+        ReiPan_RendererGetViewBounds(&x0, &y0, &x1, &y1);
+        xy[0] = x0 - 0.5f; xy[1] = y0 - 0.5f;
+        xy[2] = x1 - 0.5f; xy[3] = y0 - 0.5f;
+        xy[4] = x0 - 0.5f; xy[5] = y1 - 0.5f;
+        xy[6] = x1 - 0.5f; xy[7] = y1 - 0.5f;
+
+        uv0[0] = (float)(int)(dither3_cx * 16.0f);
+        uv0[1] = (float)(int)(dither3_cy * 16.0f);
+        uv0[2] = (float)(int)((dither3_cx + uspan) * 16.0f);
+        uv0[3] = (float)(int)((dither3_cy + vspan) * 16.0f);
+        uv1[0] = (float)(int)((dither3_cx + 64.0f) * 16.0f);
+        uv1[1] = (float)(int)(dither3_cy * 16.0f);
+        uv1[2] = (float)(int)((dither3_cx + uspan + 64.0f) * 16.0f);
+        uv1[3] = (float)(int)((dither3_cy + vspan) * 16.0f);
+        uv2[0] = (float)(int)(dither3_cx * 16.0f);
+        uv2[1] = (float)(int)((dither3_cy + 64.0f) * 16.0f);
+        uv2[2] = (float)(int)((dither3_cx + uspan) * 16.0f);
+        uv2[3] = (float)(int)((dither3_cy + vspan + 64.0f) * 16.0f);
+
+        ReiPan_RendererDrawDither0x41((const sceGsTex0 *)&ds.tex0,
+                                       (const sceGsTex1 *)&ds.tex1,
+                                       xy, uv0, uv1, uv2, ds.r, ds.g, ds.b,
+                                       alp0, alp1, alp2);
+        ReiPan_RendererFilmGrainEnd();
+        goto step;
+    }
+
     ds.u1  = (u_short)(int)(dither3_cx * 16.0f);
     ds.v1  = (u_short)(int)(dither3_cy * 16.0f);
     ds.u2  = (u_short)(int)((dither3_cx + uspan) * 16.0f);
