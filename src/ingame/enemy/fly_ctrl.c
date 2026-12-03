@@ -1083,6 +1083,10 @@ void FlyRule(void)
     if (ingame_wrk.plyr_wrk->_234 != 0 || IsLockTblOn(8) != 0 || IsLockTblOn(9) != 0)
         return;
 
+    // Keep movement, collision and fade in one original frame step.
+    if (GetSysWrk()->count % kGameTicksPerDiscFrame != 0)
+        return;
+
     ClearCheckFlyWork();
     for (int i = 0; i < FLY_WRK_NUM; i++)
     {
