@@ -6739,6 +6739,48 @@ bool EnsurePauseCaptureTexture(Uint32 width, Uint32 height)
 }
 
 /*
+ * Create one capture slot's texture at a size the caller has already worked
+ * out, and record that size on the slot.
+ *
+ * Never releases the slot's old texture: the caller either owns an empty slot
+ * or has released it itself.  EnsureSceneCaptureTexture() creates its batch
+ * with this; a work frame declared mid-frame uses the single-slot form so it
+ * cannot disturb a texture that queued draws already hold.
+ */
+static bool CreateCaptureSlotTexture(CaptureSlot &slot, Uint32 width,
+                                     Uint32 height)
+{
+    if (width == 0 || height == 0 ||
+        g_scene_format == SDL_GPU_TEXTUREFORMAT_INVALID)
+    {
+        return false;
+    }
+
+    SDL_GPUTextureCreateInfo info{};
+    info.type = SDL_GPU_TEXTURETYPE_2D;
+    info.format = g_scene_format;
+    info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER |
+                 SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
+    info.width = width;
+    info.height = height;
+    info.layer_count_or_depth = 1;
+    info.num_levels = 1;
+    info.sample_count = SDL_GPU_SAMPLECOUNT_1;
+
+    slot.texture = SDL_CreateGPUTexture(g_device, &info);
+    if (slot.texture == nullptr)
+    {
+        LogSdlError("SDL_CreateGPUTexture(GS capture slot)");
+        slot.tex_w = 0;
+        slot.tex_h = 0;
+        return false;
+    }
+    slot.tex_w = width;
+    slot.tex_h = height;
+    return true;
+}
+
+/*
  * The mid-frame scene capture, for GS frame-buffer sampling.
  *
  * On the PS2 an effect that samples TBP0 = 0x0000 / 0x1180 is reading the
@@ -6800,28 +6842,10 @@ bool EnsureSceneCaptureTexture(Uint32 width, Uint32 height)
             slot.recorded_order = 0;
         }
 
-        SDL_GPUTextureCreateInfo info{};
-        info.type = SDL_GPU_TEXTURETYPE_2D;
-        info.format = g_scene_format;
-        info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER |
-                     SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
-        info.width = want_w;
-        info.height = want_h;
-        info.layer_count_or_depth = 1;
-        info.num_levels = 1;
-        info.sample_count = SDL_GPU_SAMPLECOUNT_1;
-
-        slot.texture = SDL_CreateGPUTexture(g_device, &info);
-        if (slot.texture == nullptr)
+        if (!CreateCaptureSlotTexture(slot, want_w, want_h))
         {
-            LogSdlError("SDL_CreateGPUTexture(GS capture slot)");
-            slot.tex_w = 0;
-            slot.tex_h = 0;
             all_ready = false;
-            continue;
         }
-        slot.tex_w = want_w;
-        slot.tex_h = want_h;
     }
     return all_ready;
 }
@@ -11310,7 +11334,8 @@ void QueueQuad(SDL_GPUTexture *texture, int texture_width, int texture_height,
                GsDepthCompare depth_compare = GS_DEPTH_GEQUAL,
                bool clip_z_reversed = false,
                ReiPan_QuadFrame quad_frame = REIPAN_QUAD_SCENE,
-               bool raw_alpha = false)
+               bool raw_alpha = false,
+               const float *fog_f = nullptr)
 {
     static const int indices[6] = {0, 1, 2, 2, 1, 3};
 
@@ -11346,7 +11371,16 @@ void QueueQuad(SDL_GPUTexture *texture, int texture_width, int texture_height,
 
     for (int index : indices)
     {
-        g_vertices.push_back(corners[index]);
+        SpriteVertex vertex = corners[index];
+        if (fog_f != nullptr)
+        {
+            /* Sky grid explicit-fog payload: vDstUV.x is F (0..1), .y the
+             * sentinel sprite.frag tests.  BuildQuadVertices() zeroes both,
+             * so every other sprite path stays fog-free. */
+            vertex.uv[2] = fog_f[index];
+            vertex.uv[3] = -1.0f;
+        }
+        g_vertices.push_back(vertex);
     }
     RecordDrawSourceMetrics(command);
     g_draws.push_back(command);
@@ -15513,7 +15547,8 @@ static void DrawTexturedQuadImpl(const sceGsTex0 *tex0,
                                  uint64_t clamp,
                                  GsDepthCompare depth_compare,
                                  bool clip_z_reversed = false, int font_bank = -1,
-                                 ReiPan_QuadFrame frame = REIPAN_QUAD_SCENE)
+                                 ReiPan_QuadFrame frame = REIPAN_QUAD_SCENE,
+                                 const float *fog_f = nullptr)
 {
     SpriteVertex vertices[4];
 
@@ -15732,7 +15767,8 @@ static void DrawTexturedQuadImpl(const sceGsTex0 *tex0,
 
     QueueQuad(texture, tex_width, tex_height, vertices,
               true, repeat_uv, min_linear, mag_linear, DRAW_SOURCE_GENERIC,
-              depth_test, depth_compare, clip_z_reversed, frame, raw_alpha);
+              depth_test, depth_compare, clip_z_reversed, frame, raw_alpha,
+              fog_f);
 }
 
 void ReiPan_RendererDrawTexturedQuad(const sceGsTex0 *tex0,
@@ -15898,6 +15934,28 @@ void ReiPan_RendererDrawTexturedQuadClamp(const sceGsTex0 *tex0,
 
     DrawTexturedQuadImpl(tex0, tex1, xy, uv, r, g, b, a, depth.ndc_z,
                          depth.test, clamp, depth.compare, false, -1, frame);
+}
+
+/* The sky grid's clamp-path quad plus per-corner GS F (0..1).  FOGCOL is not
+ * passed separately: sprite.frag reads the live register from uFogColor.rgb,
+ * which ReiPan_RendererSetFog() fills regardless of the enable bit. */
+void ReiPan_RendererDrawTexturedQuadClampFog(const sceGsTex0 *tex0,
+                                             const sceGsTex1 *tex1,
+                                             const float *xy,
+                                             const float *uv,
+                                             const float *fog_f,
+                                             uint64_t clamp,
+                                             unsigned char r,
+                                             unsigned char g,
+                                             unsigned char b,
+                                             unsigned char a,
+                                             ReiPan_QuadFrame frame)
+{
+    const Gs2dDepth depth = ConsumeGs2dDepth();
+
+    DrawTexturedQuadImpl(tex0, tex1, xy, uv, r, g, b, a, depth.ndc_z,
+                         depth.test, clamp, depth.compare, false, -1, frame,
+                         fog_f);
 }
 
 /*
@@ -16447,6 +16505,46 @@ int ReiPan_RendererBeginWorkFrame(unsigned int addr, int logical_w,
     CaptureSlot &slot = g_capture_slots[(size_t)slot_index];
     slot.work_frame = true;
     slot.image_space = image_space != 0;
+
+    /*
+     * A slot declared only now has no texture until the next BeginFrame's
+     * batch allocation, so it used to lose this frame.  If it is still empty,
+     * create that one slot now, at exactly the size EnsureSceneCaptureTexture()
+     * would use for it as a work frame.
+     *
+     * A cold start -- the first draw of the session to request a capture --
+     * reaches here before UpdateViewExtend() has ever sized the slots, so both
+     * allocation dimensions are still zero.  Derive this frame's allocation
+     * from the window exactly as UpdateViewExtend() does; RecordFramePasses()
+     * runs the same ComputeRenderSize() on the swapchain size later in the
+     * frame, so the slot stays the scene target's size.
+     *
+     * Only an empty slot may be created here.  The batch allocator also
+     * re-creates every slot whose size no longer matches, and a slot newly
+     * flagged as a work frame still carries its old logical-size texture --
+     * releasing it mid-frame would leave the draws already queued against it
+     * pointing at a freed texture, and replace a different slot than this one.
+     */
+    const bool allocate_aura = addr == 0x2bc0 && logical_w == kLogicalWidth &&
+                               logical_h == kLogicalHeight;
+    if (allocate_aura && slot.texture == nullptr && g_capture_alloc_w == 0 &&
+        g_capture_alloc_h == 0)
+    {
+        int window_w = 0;
+        int window_h = 0;
+        if (g_window != nullptr &&
+            SDL_GetWindowSizeInPixels(g_window, &window_w, &window_h) &&
+            window_w > 0 && window_h > 0)
+        {
+            ComputeRenderSize((Uint32)window_w, (Uint32)window_h,
+                              &g_capture_alloc_w, &g_capture_alloc_h);
+        }
+    }
+    if (allocate_aura && slot.texture == nullptr && g_capture_alloc_w != 0 &&
+        g_capture_alloc_h != 0)
+    {
+        CreateCaptureSlotTexture(slot, g_capture_alloc_w, g_capture_alloc_h);
+    }
 
     /* The slot has to be the render target's size to share its depth buffer,
      * which it becomes at the next BeginFrame if it was declared, or flagged,

@@ -2803,11 +2803,11 @@ void EffSoraDraw(void)
 // running cu[0]..cu[1] x cv[0]..cv[3] texels (x 16) plus (u0, v0).
 // PC: each cell also goes to the renderer as a textured quad under
 // EffSoraDraw's TEX1 / CLAMP (REPEAT: the 128-texel picture tiles four times
-// and scrolls), z 0 against the draw env's GEQUAL. The host quad has one
-// colour and no fog, so each cell's colour is scaled by its corners' mean F
-// / 256 (the GS fogs to FOGCOL, measured 22 grey in rs101: the small FOGCOL
-// term is dropped). The GS's F is 8 bits of the value: a vertex behind the
-// camera (w < 0) gets 4000 + |w| / 4 and wraps, as on the PS2.
+// and scrolls), z 0 against the draw env's GEQUAL.  Each corner carries its
+// own GS F through the destination-UV channel and sprite.frag applies the GS
+// fog (lerp FOGCOL -> colour by F / 255) after the texture modulate.  The
+// GS's F is 8 bits of the value: a vertex behind the camera (w < 0) gets
+// 4000 + |w| / 4 and wraps, as on the PS2.
 // FF3 0x002b61a0.
 static u_long *EffSoraMakeGridPacket(u_long *p, sceVu0FMATRIX m, sceVu0FVECTOR *rect,
                                      const int *cu, const int *cv, int nx, int ny,
@@ -2917,18 +2917,18 @@ static u_long *EffSoraMakeGridPacket(u_long *p, sceVu0FMATRIX m, sceVu0FVECTOR *
                     p += 18;
 
                     // PC: the cell on the renderer, corners in its quad order
-                    // (TL, TR, BL, BR = a, b, d, c), GS window -> 640x448.
+                    // (TR, BR, TL, BL = b, c, a, d), GS window -> 640x448;
+                    // QueueQuad's (0, 1, 2), (2, 1, 3) split emits the original
+                    // triangles (b, c, a), (a, c, d): same winding, a-c diagonal.
+                    // Each corner keeps its own GS 8-bit F (XYZF2 bits 4..11)
+                    // so sprite.frag can fog after modulate and lerp against
+                    // the live FOGCOL; one mean colour would drop both.
                     {
-                        static const int order[4] = { 0, 1, 3, 2 };
+                        static const int order[4] = { 1, 2, 0, 3 };
                         float xy[8];
                         float uv[8];
-                        float f = 0.0f;
+                        float fog_f[4];
 
-                        for (n = 0; n < 4; n++)
-                        {
-                            f += (float)((cell[n][3] >> 4) & 0xff);     // the GS's 8-bit F
-                        }
-                        f /= 4.0f * 256.0f;
                         for (n = 0; n < 4; n++)
                         {
                             int c = order[n];
@@ -2937,13 +2937,14 @@ static u_long *EffSoraMakeGridPacket(u_long *p, sceVu0FMATRIX m, sceVu0FVECTOR *
                             xy[n * 2 + 1] = (float)cell[c][1] / 16.0f - 1824.0f;
                             uv[n * 2 + 0] = (float)(u + corner_u[c] * du) / 16.0f;
                             uv[n * 2 + 1] = (float)(v + corner_v[c] * dv) / 16.0f;
+                            fog_f[n] = (float)((cell[c][3] >> 4) & 0xff) / 255.0f;
                         }
                         ReiPan_RendererSetGs2dDepth(0);
-                        ReiPan_RendererDrawTexturedQuadClamp((const sceGsTex0 *)&sora_tex0,
-                                                             (const sceGsTex1 *)&sora_tex1,
-                                                             xy, uv, sora_clamp,
-                                                             (u_char)(r * f), (u_char)(g * f),
-                                                             (u_char)(b * f), (u_char)a);
+                        ReiPan_RendererDrawTexturedQuadClampFog((const sceGsTex0 *)&sora_tex0,
+                                                                (const sceGsTex1 *)&sora_tex1,
+                                                                xy, uv, fog_f, sora_clamp,
+                                                                (u_char)r, (u_char)g,
+                                                                (u_char)b, (u_char)a);
                     }
                 }
             }

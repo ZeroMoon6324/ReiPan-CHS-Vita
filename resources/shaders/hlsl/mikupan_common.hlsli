@@ -384,6 +384,18 @@ float3 MikuPanApplyGsFog(float3 color, float viewDepth)
     return lerp(uFogColor.rgb, color, f);
 }
 
+/*
+ * GS fog with a per-vertex F the caller computed (0..1), for draws whose F
+ * does not follow the camera's depth ramp -- the sky grid evaluates the GS's
+ * 4000 - w / 4 at each corner.  uFogColor.rgb always mirrors FOGCOL; .w only
+ * enables the 3D ramp, so it is deliberately not consulted here.
+ */
+float3 MikuPanApplyGsFogF(float3 color, float f)
+{
+    f = MikuPanQuantizeGsFog(clamp(f, 0.0, 1.0));
+    return lerp(uFogColor.rgb, color, f);
+}
+
 #ifndef REIPAN_CUSTOM_LIGHT_BLOCK
 float3 CalcPS2LitColor(float4 normal, float4 viewPos, float3 vertexColor)
 {

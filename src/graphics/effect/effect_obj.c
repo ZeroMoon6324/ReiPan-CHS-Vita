@@ -5930,6 +5930,12 @@ static u_char SubPartsDeform1(EFFECT_CONT *ec, u_char num, int page, int sbj,
 
     (void)fl;
 
+    // spd is authored in 30 Hz disc frames.  The host draws this effect every
+    // game tick, so advance the phase by each tick's fraction of a disc frame.
+    // The zero-crossing random samples follow the phase, so their rate and the
+    // shared rand() stream stay on the ROM's schedule too.
+    spd *= GetFrameTimeScale();
+
     tsw = sclx + sclx;
     tsh = scly + scly;
     pCam = gra3dGetCamera();
@@ -6398,6 +6404,11 @@ static u_char SubPartsDeform2(EFFECT_CONT *ec, u_char num, int page, int sbj,
     (void)page;
     (void)fl;
     (void)trate;
+
+    // Pass 2's grid phase, per-vertex amplitudes and zero-crossing random
+    // samples are authored per disc frame as well.  Scale the step, not the
+    // draw: both ticks of a native 60 Hz frame still submit their vertices.
+    spd *= GetFrameTimeScale();
 
     tsw = sclx + sclx;
     tsh = scly + scly;

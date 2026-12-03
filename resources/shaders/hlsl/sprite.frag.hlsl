@@ -70,6 +70,16 @@ float4 main(PSInput input) : SV_Target0
     // that killed fragments do not pay for it.
     col.rgb = MikuPanApplyGsFog(col.rgb, input.fogW.x);
 
+    // The sky grid has no usable view depth: its GS F was computed per vertex
+    // from clip w.  That path parks F (0..1) in vDstUV.x and sets vDstUV.y to
+    // -1; the quad is screen-space (w == 1), so the corners interpolate
+    // linearly, exactly as the GS interpolated F.  Applied after modulate,
+    // the GS's own order.
+    if (input.vDstUV.y < -0.5)
+    {
+        col.rgb = MikuPanApplyGsFogF(col.rgb, input.vDstUV.x);
+    }
+
     if (uParams1.y > 0.001)
     {
         float strength = clamp(uParams1.y, 0.0, 1.0);

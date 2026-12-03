@@ -873,6 +873,18 @@ void ReiPan_RendererDrawTexturedQuadClamp(const sceGsTex0 *tex0,
                                           unsigned char a,
                                           ReiPan_QuadFrame frame = REIPAN_QUAD_SCENE);
 
+void ReiPan_RendererDrawTexturedQuadClampFog(const sceGsTex0 *tex0,
+                                             const sceGsTex1 *tex1,
+                                             const float *xy,
+                                             const float *uv,
+                                             const float *fog_f,
+                                             uint64_t clamp,
+                                             unsigned char r,
+                                             unsigned char g,
+                                             unsigned char b,
+                                             unsigned char a,
+                                             ReiPan_QuadFrame frame = REIPAN_QUAD_SCENE);
+
 /* The same quad with a depth.  For an effect particle billboard --
  * screen-space geometry standing in for a 3D primitive the GS depth-tested
  * through its sprite Z.  `view_depth` is the particle's clip w (its view-space
