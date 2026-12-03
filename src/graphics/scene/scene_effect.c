@@ -754,6 +754,7 @@ void SceneEffectMain(SCENE_CTRL *sc, void *data)
         int NowFrame = (int)sc->fod_ctrl.now_frame;
         int ExecutedFrame = SceneEffectCtrl.ExecutedFrame;
         int LoopNum = NowFrame - ExecutedFrame;
+        bool HeldTickFilter = LoopNum == 0 && kGameTicksPerDiscFrame > 1 && !GetPALMode();
         int i;
 
         for (i = ExecutedFrame + 1; i <= ExecutedFrame + LoopNum; i++)
@@ -771,10 +772,10 @@ void SceneEffectMain(SCENE_CTRL *sc, void *data)
 
         // The renderer consumes these one-frame filters even when the
         // scene script still holds the same authored frame.
-        if (LoopNum == 0 && kGameTicksPerDiscFrame > 1 && !GetPALMode())
+        if (HeldTickFilter)
             SceneEffectRegistEffectReq(NowFrame);
 
-        if (LoopNum != 0)
+        if (LoopNum != 0 || HeldTickFilter)
             SceneEffectPDeformCtrlExec(NowFrame);
 
         SceneEffectCtrl.ExecutedFrame = NowFrame;
