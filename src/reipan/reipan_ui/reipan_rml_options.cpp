@@ -1528,15 +1528,19 @@ Row KeyboardButtonRow(const char *label, int button)
         const int slot = KeyboardButtonSlot(binding);
         if (slot < 0)
             return;
-        for (int i = 0; i < REIPAN_INPUT_MAX_SOURCES; ++i)
+
+        // The Port keyboard page exposes one keyboard source per logical
+        // button. Remove stale alternate keyboard sources before storing the
+        // replacement so the shown key matches the keys reaching the game.
+        for (auto &entry : binding.src)
         {
-            if (i != slot && binding.src[i].kind == REIPAN_SRC_KEY && binding.src[i].code == source.code)
-            {
-                binding.src[i] = binding.src[slot];
-                break;
-            }
+            if (entry.kind == REIPAN_SRC_KEY)
+                entry = {};
         }
-        binding.src[slot] = source;
+        const int target = KeyboardButtonSlot(binding);
+        if (target < 0)
+            return;
+        binding.src[target] = source;
         ReiPan_InputSetButtonBinding(button, &binding);
     });
     row.enabled = [button] {
