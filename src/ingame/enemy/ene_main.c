@@ -88,6 +88,17 @@ static float EneDistXZ(const float *a, const float *b)
     return sqrtf(dx * dx + dz * dz);
 }
 
+// Squared 3D distance for choosing the enemy represented by the filament.
+// Other enemy systems keep using ene->dist (the original XZ ground distance).
+static float EneDist3DSq(const float *a, const float *b)
+{
+    float dx = a[0] - b[0];
+    float dy = a[1] - b[1];
+    float dz = a[2] - b[2];
+
+    return dx * dx + dy * dy + dz * dz;
+}
+
 static void EneCopyVector(float *dst, const float *src)
 {
     dst[0] = src[0];
@@ -1475,14 +1486,20 @@ static void EnePhotoHudCtrl(void)
     PhotoWrk180SetBit1(w180, special != nullptr && (special->flags & 0x80) != 0);
 }
 
-// The nearest acting enemy that can be seen (alpha; +0x4d0 bit 1: always
-// outside the viewfinder) and is a filament target (not 0x400).
+// The nearest acting enemy in 3D that can be seen (alpha; +0x4d0 bit 1:
+// always outside the viewfinder) and is a filament target (not 0x400). The
+// filament's strength uses ene->tpos, so select by that same point and include
+// height; the shared ene->dist remains the original XZ distance for other code.
+// This intentionally makes filament selection 3D-aware where the original's
+// general nearest-enemy field was not.
 // FF3 0x00189720
 
 static void EneSearchNearVisible(ENE_WRK **out, int *out2)
 {
     ENE_WRK *best = nullptr;
+    float    best_dist = 0.0f;
     int      i;
+    const float *player_pos = ingame_wrk.plyr_wrk->pos;
 
     for (i = 0; i < ENE_WRK_MAX; i++)
     {
@@ -1495,8 +1512,15 @@ static void EneSearchNearVisible(ENE_WRK **out, int *out2)
             if (ene->alpha == 0)
                 continue;
         }
-        if ((ene->flags2 & 0x400) == 0 && (best == nullptr || ene->dist < best->dist))
-            best = ene;
+        if ((ene->flags2 & 0x400) == 0)
+        {
+            const float dist = EneDist3DSq(player_pos, ene->tpos);
+            if (best == nullptr || dist < best_dist)
+            {
+                best = ene;
+                best_dist = dist;
+            }
+        }
     }
     *out = best;
     *out2 = 0;

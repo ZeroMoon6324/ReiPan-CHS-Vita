@@ -116,10 +116,10 @@ static const char *const hud_film_name[5] =
 // not read here).
 static const char *const hud_fire_name[5][2] =
 {
-    { "cdl4", "R fire_4" },
-    { "cdl3", "R fire_3" },
-    { "cdl2", "R fire_2" },
-    { "cdl1", "R fire_1" },
+    { "R cdl_4", "R fire_4" },
+    { "R cdl_3", "R fire_3" },
+    { "R cdl_2", "R fire_2" },
+    { "R cdl_1", "R fire_1" },
     { nullptr, nullptr },
 };
 
