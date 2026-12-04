@@ -520,10 +520,27 @@ static int HudDrawLens(const B2D_HOOK_ARGS *args)
 static int HudDrawFire(const B2D_HOOK_ARGS *args)
 {
     CandleControl *ctrl  = GetCandleControl();
-    int              grade = 4;
+    B2D_ITEM      *item  = B2dGetDrawItem();
+    int             grade = 4;
+    int             item_grade = CANDLE_GRADE_OUT;
 
     if (ctrl->enable != 0 && ctrl->lit != 0)
         grade = GetCandleControl()->GetGrade();
+
+    if (item != nullptr && item->name != nullptr)
+    {
+        for (int i = 0; i < CANDLE_GRADE_OUT; i++)
+        {
+            if (strcmp(item->name, hud_fire_name[i][1]) == 0)
+            {
+                item_grade = i;
+                break;
+            }
+        }
+    }
+
+    if (grade != item_grade)
+        return 0;
 
     if (grade != 4)
     {
