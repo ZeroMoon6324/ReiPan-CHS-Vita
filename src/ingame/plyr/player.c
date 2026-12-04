@@ -3644,7 +3644,7 @@ void PlyrActionCtrl(void)
 static u_char *plyr_equip_save;         // sdata 0x371b48 (gp-0x19a8): PlyrEquipBackup's heap block
 
 // Each equipment slot's highest level, sdata 0x371b88 (PlyrEquipLvUp).
-static const u_char plyr_equip_lv_max[8] = { 1, 3, 1, 3, 0, 3, 1, 3 };
+static const u_char plyr_equip_lv_max[8] = { 1, 3, 1, 3, 3, 3, 3, 3 };
 
 // Rates by the level of equipment 3 / 4, data 0x360070 / 0x360080.
 static const float plyr_equip3_rate[4] = { 0.7f, 0.8f, 0.9f, 1.0f };
