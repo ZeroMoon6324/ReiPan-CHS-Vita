@@ -53,7 +53,7 @@ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DREIPAN_SLPS_25544_CHS=
 cmake --build build --target ReiPan --parallel
 ```
 
-生成的可执行文件位于 `build/ReiPan/ReiPan-SimplifiedChinese.exe`。`REIPAN_SLPS_25544_CHS=ON` 用于启用日版简体中文数据适配。运行时请保留随构建生成的资源与依赖文件。发行构建直接打开游戏窗口，诊断信息写入用户数据目录下的 `reipan.log`。
+生成的可执行文件位于 `build/ReiPan-SimplifiedChinese/ReiPan-SimplifiedChinese.exe`。`REIPAN_SLPS_25544_CHS=ON` 用于启用日版简体中文数据适配。运行时请保留随构建生成的资源与依赖文件。发行构建直接打开游戏窗口，诊断信息写入用户数据目录下的 `reipan.log`。
 
 如需复用仓库内的着色器字节码，可在 CMake 配置命令中加入 `-DREIPAN_COMPILE_SHADERS=OFF`。
 
