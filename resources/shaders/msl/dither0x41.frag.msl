@@ -97,114 +97,114 @@ struct main0_in
     float4 in_var_TEXCOORD2 [[user(locn2)]];
 };
 
-fragment main0_out main0(main0_in in [[stage_in]], constant type_MikuPanUniforms& MikuPanUniforms [[buffer(0)]], texture2d<float> uTexture [[texture(0)]], texture2d<float> uAuxTexture [[texture(1)]], sampler uTextureSampler [[sampler(0)]], sampler uAuxTextureSampler [[sampler(1)]])
+fragment main0_out main0(main0_in in [[stage_in]], constant type_MikuPanUniforms& MikuPanUniforms [[buffer(0)]], texture2d<float> uTexture [[texture(0)]], texture2d<float> uAuxTexture [[texture(1)]], sampler uTextureSampler [[sampler(0)]], sampler uAuxTextureSampler [[sampler(1)]], float4 gl_FragCoord [[position]])
 {
     main0_out out = {};
-    int3 _85;
-    _85 = int3(rint(fast::clamp(uAuxTexture.sample(uAuxTextureSampler, in.in_var_TEXCOORD0).xyz, float3(0.0), float3(1.0)) * 255.0));
-    int3 _86;
-    for (int _88 = 0; _88 < 3; _85 = _86, _88++)
+    int3 _93;
+    _93 = int3(rint(fast::clamp(uAuxTexture.sample(uAuxTextureSampler, (gl_FragCoord.xy / MikuPanUniforms.uRenderSize.xy), level(0.0)).xyz, float3(0.0), float3(1.0)) * 255.0));
+    int3 _94;
+    for (int _96 = 0; _96 < 3; _93 = _94, _96++)
     {
-        if (float(_88) >= MikuPanUniforms.uDither041Meta.w)
+        if (float(_96) >= MikuPanUniforms.uDither041Meta.w)
         {
             break;
         }
-        bool _99 = _88 == 0;
-        float4 _114;
-        if (_99)
+        bool _107 = _96 == 0;
+        float4 _122;
+        if (_107)
         {
-            _114 = MikuPanUniforms.uDither041Uv0;
+            _122 = MikuPanUniforms.uDither041Uv0;
         }
         else
         {
-            float4 _113;
-            if (_88 == 1)
+            float4 _121;
+            if (_96 == 1)
             {
-                _113 = MikuPanUniforms.uDither041Uv1;
+                _121 = MikuPanUniforms.uDither041Uv1;
             }
             else
             {
-                _113 = MikuPanUniforms.uDither041Uv2;
+                _121 = MikuPanUniforms.uDither041Uv2;
             }
-            _114 = _113;
+            _122 = _121;
         }
-        float4 _121 = uTexture.sample(uTextureSampler, mix(_114.xy, _114.zw, in.in_var_TEXCOORD0));
-        int3 _128 = int3(rint(fast::clamp(_121.xyz * in.in_var_TEXCOORD2.xyz, float3(0.0), float3(1.0)) * 255.0));
-        float _147;
-        if (_99)
+        float4 _129 = uTexture.sample(uTextureSampler, mix(_122.xy, _122.zw, in.in_var_TEXCOORD0));
+        int3 _136 = int3(rint(fast::clamp(_129.xyz * in.in_var_TEXCOORD2.xyz, float3(0.0), float3(1.0)) * 255.0));
+        float _155;
+        if (_107)
         {
-            _147 = MikuPanUniforms.uDither041Meta.x;
+            _155 = MikuPanUniforms.uDither041Meta.x;
         }
         else
         {
-            float _146;
-            if (_88 == 1)
+            float _154;
+            if (_96 == 1)
             {
-                _146 = MikuPanUniforms.uDither041Meta.y;
+                _154 = MikuPanUniforms.uDither041Meta.y;
             }
             else
             {
-                _146 = MikuPanUniforms.uDither041Meta.z;
+                _154 = MikuPanUniforms.uDither041Meta.z;
             }
-            _147 = _146;
+            _155 = _154;
         }
-        int _152 = min(((int(rint(_121.w * 128.0)) * int(rint(_147))) >> 7), 255);
-        float _154 = float(_152) * 0.0078125;
-        bool _194;
+        int _160 = min(((int(rint(_129.w * 128.0)) * int(rint(_155))) >> 7), 255);
+        float _162 = float(_160) * 0.0078125;
+        bool _202;
         do
         {
             if (MikuPanUniforms.uAlphaTest.x == 0.0)
             {
-                _194 = false;
+                _202 = false;
                 break;
             }
-            int _164 = int(MikuPanUniforms.uAlphaTest.z);
-            if (_164 == 0)
+            int _172 = int(MikuPanUniforms.uAlphaTest.z);
+            if (_172 == 0)
             {
-                _194 = true;
+                _202 = true;
                 break;
             }
-            if (_164 == 1)
+            if (_172 == 1)
             {
-                _194 = false;
+                _202 = false;
                 break;
             }
-            if (_164 == 2)
+            if (_172 == 2)
             {
-                _194 = (isunordered(_154, MikuPanUniforms.uAlphaTest.y) || _154 >= MikuPanUniforms.uAlphaTest.y);
+                _202 = (isunordered(_162, MikuPanUniforms.uAlphaTest.y) || _162 >= MikuPanUniforms.uAlphaTest.y);
                 break;
             }
-            if (_164 == 3)
+            if (_172 == 3)
             {
-                _194 = (isunordered(_154, MikuPanUniforms.uAlphaTest.y) || _154 > MikuPanUniforms.uAlphaTest.y);
+                _202 = (isunordered(_162, MikuPanUniforms.uAlphaTest.y) || _162 > MikuPanUniforms.uAlphaTest.y);
                 break;
             }
-            if (_164 == 4)
+            if (_172 == 4)
             {
-                _194 = _154 != MikuPanUniforms.uAlphaTest.y;
+                _202 = _162 != MikuPanUniforms.uAlphaTest.y;
                 break;
             }
-            if (_164 == 5)
+            if (_172 == 5)
             {
-                _194 = (isunordered(_154, MikuPanUniforms.uAlphaTest.y) || _154 < MikuPanUniforms.uAlphaTest.y);
+                _202 = (isunordered(_162, MikuPanUniforms.uAlphaTest.y) || _162 < MikuPanUniforms.uAlphaTest.y);
                 break;
             }
-            if (_164 == 6)
+            if (_172 == 6)
             {
-                _194 = (isunordered(_154, MikuPanUniforms.uAlphaTest.y) || _154 <= MikuPanUniforms.uAlphaTest.y);
+                _202 = (isunordered(_162, MikuPanUniforms.uAlphaTest.y) || _162 <= MikuPanUniforms.uAlphaTest.y);
                 break;
             }
-            _194 = (isunordered(_154, MikuPanUniforms.uAlphaTest.y) || _154 == MikuPanUniforms.uAlphaTest.y);
+            _202 = (isunordered(_162, MikuPanUniforms.uAlphaTest.y) || _162 == MikuPanUniforms.uAlphaTest.y);
             break;
         } while(false);
-        if (_194)
+        if (_202)
         {
-            _86 = _85;
+            _94 = _93;
             continue;
         }
-        _86 = clamp(int3(_85.x + (((_85.x - _128.x) * _152) >> 7), _85.y + (((_85.y - _128.y) * _152) >> 7), _85.z + (((_85.z - _128.z) * _152) >> 7)), int3(0), int3(255));
+        _94 = clamp(int3(_93.x + (((_93.x - _136.x) * _160) >> 7), _93.y + (((_93.y - _136.y) * _160) >> 7), _93.z + (((_93.z - _136.z) * _160) >> 7)), int3(0), int3(255));
     }
-    out.out_var_SV_Target0 = float4(float3(_85) * float3(0.0039215688593685626983642578125), 1.0);
+    out.out_var_SV_Target0 = float4(float3(_93) * float3(0.0039215688593685626983642578125), 1.0);
     return out;
 }
 

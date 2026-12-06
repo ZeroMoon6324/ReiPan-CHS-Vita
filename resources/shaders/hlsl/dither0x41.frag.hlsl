@@ -24,12 +24,13 @@ struct PSInput
  * The renderer captures the live scene at the first pass' queue point, so this
  * one shader can apply the three passes in order, in integers, exactly as the
  * GS did.  Two UNORM passes would clip the intermediate colour and are not
- * equivalent.  input.vUV is the quad's screen position in 0..1 (the renderer
- * writes it that way for this path); the pass UVs are in uniforms.
+ * equivalent. Read the destination at this fragment's pixel. The grain
+ * quad's half-pixel offset is only for its coverage and noise coordinates.
  */
 float4 main(PSInput input) : SV_Target0
 {
-    float4 scene = uAuxTexture.Sample(uAuxTextureSampler, input.vUV);
+    float2 sceneUv = input.position.xy / uRenderSize.xy;
+    float4 scene = uAuxTexture.SampleLevel(uAuxTextureSampler, sceneUv, 0.0);
     int3 cd = (int3)round(saturate(scene.rgb) * 255.0);
 
     [unroll]
