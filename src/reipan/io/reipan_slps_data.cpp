@@ -3,12 +3,17 @@
 #ifdef REIPAN_SLPS_25544_CHS
 
 #include "reipan_file.h"
+#include "graphics/graph2d/font.h"
+#include "graphics/graph2d/message.h"
+#include "graphics/graph2d/message_data.h"
 #include "system/eeiop/cddat.h"
+#include "system/encodes/cmp.h"
 
 #include <SDL3/SDL_log.h>
 #include <SDL3/SDL_stdinc.h>
 #include <zlib.h>
 
+#include <algorithm>
 #include <array>
 #include <cstring>
 #include <initializer_list>
@@ -25,8 +30,10 @@ using Bytes = std::vector<uint8_t>;
 constexpr uint32_t kMissing = 0xffffffff;
 constexpr uint64_t kSectorSize = 2048;
 constexpr size_t kNativeCount = 7324;
+constexpr size_t kFontId = 2640;
 constexpr size_t kMessageId = 2646;
 constexpr size_t kSubtitleId = 3730;
+constexpr size_t kMetadataLimit = 16u << 20;
 
 struct CatalogRange
 {
@@ -97,13 +104,37 @@ void Pad(Bytes &bytes, size_t alignment)
     bytes.resize((bytes.size() + alignment - 1) & ~(alignment - 1));
 }
 
-Bytes ReadChecked(const char *path, uint64_t offset, uint32_t size, uint32_t crc)
+bool Fits(uint64_t size, uint64_t offset, uint64_t length)
 {
-    Bytes bytes(size);
-    if (!ReiPan_FileReadAt(path, offset, bytes.data(), bytes.size()) ||
-        crc32(0, bytes.data(), size) != crc)
+    return offset <= size && length <= size - offset;
+}
+
+Bytes ReadRegion(const FileRegion &region, uint64_t offset, uint64_t size, size_t limit)
+{
+    if (size == 0 || size > limit || !Fits(region.size, offset, size))
+        return {};
+    Bytes bytes(static_cast<size_t>(size));
+    if (!ReiPan_FileReadAt(region.path, region.offset + offset, bytes.data(), bytes.size()))
         return {};
     return bytes;
+}
+
+Bytes ReadMember(const FileRegion &archive, const File &file, size_t limit)
+{
+    if (file.size == 0 || file.size > limit)
+        return {};
+    const uint32_t stored = file.stored >> 1;
+    if ((file.stored & 1) == 0)
+        return stored >= file.size ? ReadRegion(archive, file.Offset(), file.size, limit) : Bytes{};
+
+    Bytes packed = ReadRegion(archive, file.Offset(), stored, kMetadataLimit);
+    if (packed.size() < sizeof(CMP_HEADER) || ReadWord(packed, 0) != file.size)
+        return {};
+    Bytes result(file.size);
+    if (CMP_Decode(reinterpret_cast<const CMP_HEADER *>(packed.data()), packed.size(),
+                   result.data(), result.size()) != static_cast<int>(file.size))
+        return {};
+    return result;
 }
 
 void RefineMessageWording(Bytes &messages)
@@ -360,17 +391,21 @@ void RefineDocumentWording(Bytes &messages)
 
 std::vector<File> NativeFiles(const Bytes &catalog)
 {
-    // Mount checks the size and checksum of this exact catalog before parsing it.
+    if (catalog.size() < sizeof(CDDAT_HEADER) || ReadWord(catalog, 0) != CDDAT_FHD_MAGIC ||
+        ReadWord(catalog, 4) != 100 || ReadWord(catalog, 0x0c) != kNativeCount)
+        return {};
+    const uint32_t size = ReadWord(catalog, 8);
+    if (size < sizeof(CDDAT_HEADER) || size > catalog.size())
+        return {};
     const uint32_t sizes = ReadWord(catalog, 0x10);
     const uint32_t labels = ReadWord(catalog, 0x14);
     const uint32_t stored = ReadWord(catalog, 0x18);
     const uint32_t names = ReadWord(catalog, 0x1c);
     const uint32_t sectors = ReadWord(catalog, 0x20);
-    const auto fits = [&](uint32_t offset, size_t length) {
-        return offset <= catalog.size() && length <= catalog.size() - offset;
+    const auto fits = [size](uint32_t offset, size_t length) {
+        return offset >= sizeof(CDDAT_HEADER) && Fits(size, offset, length);
     };
-    if (ReadWord(catalog, 0) != CDDAT_FHD_MAGIC || ReadWord(catalog, 0x0c) != kNativeCount ||
-        !fits(sizes, kNativeCount * 4) || !fits(labels, kNativeCount) ||
+    if (!fits(sizes, kNativeCount * 4) || !fits(labels, kNativeCount) ||
         !fits(stored, kNativeCount * 4) || !fits(names, kNativeCount * 8) ||
         !fits(sectors, kNativeCount * 4))
         return {};
@@ -380,9 +415,9 @@ std::vector<File> NativeFiles(const Bytes &catalog)
     {
         uint32_t folder = ReadWord(catalog, names + i * 8);
         uint32_t name = ReadWord(catalog, names + i * 8 + 4);
-        if (folder >= catalog.size() || name >= catalog.size() ||
-            std::memchr(string_data + folder, 0, catalog.size() - folder) == nullptr ||
-            std::memchr(string_data + name, 0, catalog.size() - name) == nullptr)
+        if (folder >= size || name >= size ||
+            std::memchr(string_data + folder, 0, size - folder) == nullptr ||
+            std::memchr(string_data + name, 0, size - name) == nullptr)
             return {};
         files[i] = {string_data + folder, string_data + name,
                     ReadWord(catalog, sizes + i * 4), ReadWord(catalog, stored + i * 4),
@@ -391,55 +426,158 @@ std::vector<File> NativeFiles(const Bytes &catalog)
     return files;
 }
 
-bool HasCompleteArchive(const char *archive, const std::vector<File> &files)
+bool HasCompleteArchive(const FileRegion &archive, const std::vector<File> &files, uint64_t &used)
 {
-    if (ReiPan_FileSize(archive) != int64_t(kArchiveSize))
-        return false;
-    int tail_files = 0;
     for (const File &file : files)
     {
         if (file.size == kMissing)
             continue;
-        if (file.Offset() + (file.stored >> 1) > kArchiveSize)
+        if (!Fits(archive.size, file.Offset(), file.stored >> 1) ||
+            ((file.stored & 1) == 0 && (file.stored >> 1) < file.size))
             return false;
-        if (file.Offset() < kArchiveDirectorySize)
-            continue;
-
-        const char *ext = std::strrchr(file.name, '.');
-        const char *magic = ext == nullptr ? nullptr :
-            SDL_strcasecmp(ext, ".tm2") == 0 ? "TIM2" :
-            SDL_strcasecmp(ext, ".phf") == 0 ? "phf" :
-            SDL_strcasecmp(ext, ".pk4") == 0 ? "PK4" : nullptr;
-        char found[4];
-        if (magic == nullptr || (file.stored & 1) != 0 || file.size != (file.stored >> 1) ||
-            !ReiPan_FileReadAt(archive, file.Offset(), found, sizeof(found)) ||
-            std::memcmp(found, magic, sizeof(found)) != 0)
-            return false;
-        ++tail_files;
+        used = std::max(used, file.Offset() + (file.stored >> 1));
     }
-    return tail_files == 95;
+    return true;
 }
 
+uint16_t ReadHalf(const Bytes &bytes, size_t at)
+{
+    return uint16_t(bytes[at]) | (uint16_t(bytes[at + 1]) << 8);
+}
+
+// The port reads these data tables from the ELF. Resolve their virtual
+// addresses through its loadable segments so file offsets can move.
 Bytes FontWidths(const Bytes &boot)
 {
-    constexpr size_t bias = 0xff000;
-    constexpr size_t pointers = 0x324c58 - bias;
-    Bytes widths;
-    widths.reserve(2100);
-    for (size_t bank = 0; bank < 10; ++bank)
-    {
-        const uint32_t address = ReadWord(boot, pointers + bank * 4);
-        if (address < bias || address - bias > boot.size() - 210 * 4)
-            return {};
-        for (size_t i = 0; i < 210; ++i)
+    if (boot.size() < 52 || std::memcmp(boot.data(), "\x7f" "ELF\x01\x01\x01", 7) != 0 ||
+        ReadHalf(boot, 16) != 2 || ReadHalf(boot, 18) != 8)
+        return {};
+    const uint32_t headers = ReadWord(boot, 28);
+    const uint16_t stride = ReadHalf(boot, 42);
+    const uint16_t count = ReadHalf(boot, 44);
+    if (stride < 32 || !Fits(boot.size(), headers, uint64_t(stride) * count))
+        return {};
+    const auto offsetFor = [&](uint32_t address, size_t size) -> size_t {
+        for (size_t i = 0; i < count; ++i)
         {
-            const uint32_t value = ReadWord(boot, address - bias + i * 4);
+            const size_t header = headers + i * stride;
+            if (ReadWord(boot, header) != 1)
+                continue;
+            const uint32_t start = ReadWord(boot, header + 8);
+            const uint32_t length = ReadWord(boot, header + 16);
+            const uint32_t offset = ReadWord(boot, header + 4);
+            if (address >= start && Fits(length, address - start, size) &&
+                Fits(boot.size(), offset, length))
+                return size_t(offset) + (address - start);
+        }
+        return boot.size();
+    };
+    const size_t pointers = offsetFor(0x324c58, FNTDAT_BANK_NUM * 4);
+    if (pointers == boot.size())
+        return {};
+    Bytes widths;
+    widths.reserve(FNTDAT_BANK_NUM * FONT_W_NUM);
+    for (size_t bank = 0; bank < FNTDAT_BANK_NUM; ++bank)
+    {
+        const size_t table = offsetFor(ReadWord(boot, pointers + bank * 4), FONT_W_NUM * 4);
+        if (table == boot.size())
+            return {};
+        for (size_t i = 0; i < FONT_W_NUM; ++i)
+        {
+            const uint32_t value = ReadWord(boot, table + i * 4);
             if (value > 24)
                 return {};
             widths.push_back(uint8_t(value));
         }
     }
     return widths;
+}
+
+bool HasChineseFont(const Bytes &fonts)
+{
+    constexpr size_t table = 16;
+    constexpr size_t tableEnd = table + FNTDAT_BANK_NUM * 4;
+    if (fonts.size() < tableEnd || std::memcmp(fonts.data(), "PK4", 4) != 0 ||
+        ReadWord(fonts, 4) != 0 || ReadWord(fonts, 8) != FNTDAT_BANK_NUM)
+        return false;
+    size_t previousEnd = tableEnd;
+    for (size_t bank = 0; bank < FNTDAT_BANK_NUM; ++bank)
+    {
+        const size_t member = ReadWord(fonts, table + bank * 4);
+        if (member < previousEnd || !Fits(fonts.size(), member, 16) ||
+            std::memcmp(fonts.data() + member, "TIM2", 4) != 0 ||
+            fonts[member + 5] > 1 || ReadHalf(fonts, member + 6) != 1)
+            return false;
+        const size_t picture = member + (fonts[member + 5] == 0 ? 16 : 128);
+        if (!Fits(fonts.size(), picture, 48))
+            return false;
+        const uint32_t size = ReadWord(fonts, picture);
+        const uint32_t palette = ReadWord(fonts, picture + 4);
+        const uint32_t image = ReadWord(fonts, picture + 8);
+        const uint16_t header = ReadHalf(fonts, picture + 12);
+        const uint64_t tex0 = uint64_t(ReadWord(fonts, picture + 28)) << 32 |
+                              ReadWord(fonts, picture + 24);
+        // Glyph quads address the original banks using the port's TEX0 table.
+        if (!Fits(fonts.size(), picture, size) || header < 48 ||
+            !Fits(size, header, uint64_t(image) + palette) ||
+            image != 512 * 256 / 2 || palette < 64 || ReadHalf(fonts, picture + 14) != 16 ||
+            ReadHalf(fonts, picture + 20) != 512 || ReadHalf(fonts, picture + 22) != 256 ||
+            tex0 != fntdat[bank].tex0)
+            return false;
+        previousEnd = picture + size;
+    }
+    return true;
+}
+
+bool HasMessageTable(const Bytes &messages)
+{
+    if (messages.size() < 0x84 * 4)
+        return false;
+    const uint32_t table = ReadWord(messages, 0);
+    if (table < 0x84 * 4 || table % 4 != 0 || !Fits(messages.size(), table, 4))
+        return false;
+    std::vector<uint32_t> groups;
+    for (size_t at = 0; at < table; at += 4)
+    {
+        const uint32_t group = ReadWord(messages, at);
+        if (group < table || !Fits(messages.size(), group, 4))
+            return false;
+        groups.push_back(group);
+    }
+    std::sort(groups.begin(), groups.end());
+    groups.erase(std::unique(groups.begin(), groups.end()), groups.end());
+    groups.push_back(static_cast<uint32_t>(messages.size()));
+    for (size_t i = 0; i + 1 < groups.size(); ++i)
+    {
+        const uint32_t group = groups[i];
+        const uint32_t end = groups[i + 1];
+        const uint32_t first = ReadWord(messages, group);
+        if (first <= group || first >= end || (first - group) % 4 != 0)
+            return false;
+        for (uint32_t entry = group; entry < first; entry += 4)
+        {
+            uint32_t at = ReadWord(messages, entry);
+            if (at < first || at >= end)
+                return false;
+            if (entry + 4 < first && ReadWord(messages, entry + 4) == at)
+                continue;
+            const uint32_t next = entry + 4 < first ? ReadWord(messages, entry + 4) : end;
+            if (next <= at || next > end)
+                return false;
+            while (at < next && messages[at] != MSG_CODE_END)
+            {
+                const uint8_t code = messages[at++];
+                if (code == MSG_CODE_ARRANGE)
+                    at += 2;
+                else if ((code >= MSG_CODE_BANK1 && code <= MSG_CODE_BANK9) ||
+                         code == MSG_CODE_EXNUM || code == MSG_CODE_COL)
+                    ++at;
+            }
+            if (at >= next)
+                return false;
+        }
+    }
+    return true;
 }
 
 Bytes CaptionLayout()
@@ -475,13 +613,15 @@ Bytes SubtitleTable(const Bytes &source, const std::vector<File> &native,
     constexpr int native_counts[] = {10, 40, 9, 7, 99};
     constexpr int host_counts[] = {45, 40, 12, 7, 108};
     Bytes result(20);
+    if (source.size() < result.size())
+        return {};
     for (size_t kind = 0; kind < std::size(native_counts); ++kind)
     {
         const size_t table = ReadWord(source, kind * 4);
         const size_t end = kind == 4 ? source.size() : ReadWord(source, (kind + 1) * 4);
         const int actual = native_counts[kind];
         const int count = host_counts[kind];
-        if (end > source.size() || table + actual * 4 > end)
+        if (table < 20 || end > source.size() || !Fits(end, table, actual * 4))
             return {};
 
         const size_t dest_table = result.size();
@@ -491,7 +631,8 @@ Bytes SubtitleTable(const Bytes &source, const std::vector<File> &native,
         {
             const size_t start = ReadWord(source, table + row * 4);
             const size_t next = row + 1 == actual ? end : ReadWord(source, table + (row + 1) * 4);
-            if (start < table + actual * 4 || start + 8 > next || next > end || (next - start) % 4 != 0)
+            if (start < table + actual * 4 || next > end || !Fits(next, start, 8) ||
+                (next - start) % 4 != 0)
                 return {};
 
             size_t dest = result.size();
@@ -555,30 +696,30 @@ Bytes WriteCatalog(const std::vector<File> &files)
 }
 }
 
-bool Mount(const char *catalog, const char *archive, const char *boot)
+bool Load(const FileRegion &catalog, const FileRegion &archive,
+          const FileRegion &boot, bool mount, uint64_t *archiveUsed)
 {
-    if (ReiPan_FileSize(catalog) != 276590 || ReiPan_FileSize(boot) != 2576344)
-        return false;
-    const Bytes fhd = ReadChecked(catalog, 0, 276590, 0xd9294c49);
-    const Bytes elf = ReadChecked(boot, 0, 2576344, 0xc4e40660);
-    if (fhd.empty() || elf.empty())
-        return false;
+    const Bytes fhd = ReadRegion(catalog, 0, catalog.size, kMetadataLimit);
+    const Bytes elf = ReadRegion(boot, 0, boot.size, kMetadataLimit);
     const std::vector<File> native = NativeFiles(fhd);
-    if (native.empty() || !HasCompleteArchive(archive, native))
+    uint64_t used = 0;
+    if (native.empty() || !HasCompleteArchive(archive, native, used))
         return false;
 
     const File &message_file = native[kMessageId];
     const File &subtitle_file = native[kSubtitleId];
-    Bytes messages = ReadChecked(archive, message_file.Offset(), 210509, 0x6abbc77e);
-    const Bytes original_subtitles = ReadChecked(archive, subtitle_file.Offset(), 3288, 0xad0c57bb);
-    Bytes widths = FontWidths(elf);
-    if (messages.empty() || original_subtitles.empty() || widths.empty())
+    const File &font_file = native[kFontId];
+    if (SDL_strcasecmp(message_file.name, "msg.obj") != 0 ||
+        SDL_strcasecmp(subtitle_file.name, "subtitle.obj") != 0 ||
+        SDL_strcasecmp(font_file.name, "font_tex.pk4") != 0)
         return false;
-    RefineMessageWording(messages);
-    RefineDocumentWording(messages);
-    WriteWord(messages, 0x83 * 4, ReadWord(messages, 0x82 * 4));
-    Pad(messages, 16);
-    Bytes caption = CaptionLayout();
+    constexpr size_t messageLimit = FONT_TEX_ADRS - MSG_DATA_ADRS;
+    Bytes messages = ReadMember(archive, message_file, messageLimit - 15);
+    const Bytes original_subtitles = ReadMember(archive, subtitle_file, kMetadataLimit);
+    Bytes widths = FontWidths(elf);
+    if (widths.empty() || !HasMessageTable(messages) ||
+        !HasChineseFont(ReadMember(archive, font_file, 1u << 20)))
+        return false;
 
     std::vector<File> files(CD_FILE_DAT_NUM);
     std::vector<int> host_ids(kNativeCount, -1);
@@ -593,6 +734,21 @@ bool Mount(const char *catalog, const char *archive, const char *boot)
     Bytes subtitles = SubtitleTable(original_subtitles, native, host_ids);
     if (subtitles.empty())
         return false;
+    if (archiveUsed != nullptr)
+        *archiveUsed = used;
+    if (!mount)
+        return true;
+
+    // The existing wording edits are tied to offsets and glyphs in this
+    // exact message file. Other patches keep their own wording and layout.
+    if (messages.size() == 210509 && crc32(0, messages.data(), messages.size()) == 0x6abbc77e)
+    {
+        RefineMessageWording(messages);
+        RefineDocumentWording(messages);
+        WriteWord(messages, 0x83 * 4, ReadWord(messages, 0x82 * 4));
+    }
+    Pad(messages, 16);
+    Bytes caption = CaptionLayout();
 
     const char *const unavailable[] = {"LANG_SL_PK4", "LANG_SL_F_PK4", "LANG_SL_G_PK4",
         "LANG_SL_S_PK4", "LANG_SL_I_PK4", "LANG_BG_PK4"};
@@ -614,7 +770,7 @@ bool Mount(const char *catalog, const char *archive, const char *boot)
                std::move(messages), std::move(subtitles)};
     for (size_t i = 0; i < mounted.size(); ++i)
         ReiPan_FileMapMemory(kVirtualPaths[i], mounted[i].data(), mounted[i].size());
-    SDL_Log("ReiPan: mounted the SLPS_255.44 Chinese catalog and all 95 appended resources");
+    SDL_Log("ReiPan: mounted structurally compatible SLPS_255.44 Chinese game data");
     return true;
 }
 

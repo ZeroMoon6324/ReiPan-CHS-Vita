@@ -8,11 +8,16 @@
 
 namespace ReiPanSlpsData
 {
-inline constexpr uint64_t kArchiveDirectorySize = 2711576576ull;
-inline constexpr uint64_t kArchiveSize = 2731259904ull;
+struct FileRegion
+{
+    const char *path;
+    uint64_t offset;
+    uint64_t size;
+};
 
-// Convert the verified Japanese catalog and support files in memory once.
-bool Mount(const char *catalog, const char *archive, const char *boot);
+// Read the same data for either a startup check or an active mount.
+bool Load(const FileRegion &catalog, const FileRegion &archive,
+          const FileRegion &boot, bool mount, uint64_t *archiveUsed = nullptr);
 const char *Resolve(std::string_view relative);
 }
 
