@@ -430,9 +430,12 @@ void CmnCaptionDrawPrompts(int no, int alpha, int handle)
     const bool horizontal_pages = no == 5 || no == 7 || no == 14;
     const bool has_pages = !horizontal_pages || (phase == 86
         ? MenuFileGetPageNum() > 1 : MsgViewHasMultiplePages());
+    // SLPS peep-approach events request native label 19. The port's table
+    // uses 19 for a full menu legend and 20 for the actual Peek action.
+    const int caption = no == 19 && phase == 32 ? 20 : no;
     const CAPTION_LINE line = list_menu
         ? CAPTION_LINE{static_cast<int>(sizeof(list_items) / sizeof(*list_items)), list_items}
-        : caption_line_tbl[no];
+        : caption_line_tbl[caption];
     PromptItem items[CAPTION_SPR_NUM];
     int count = 0;
     int direction_row = -1;

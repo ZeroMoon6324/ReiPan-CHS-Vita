@@ -8,6 +8,7 @@
 #include "reipan/gameplay/reipan_mouse_actions.h"
 
 #include "ingame/ingame_wrk.h"                  // ingame_wrk.plyr_wrk
+#include "ingame/photo/photo.h"                 // PeepStateIsLook
 #include "ingame/plyr/player.h"                 // PLYR_WRK, PLYR_FLG_*
 #include "ingame/story_menu.h"                  // IsLockTblOn
 #include "main/gphase.h"                        // GetGPhaseCtrl
@@ -21,6 +22,7 @@ namespace
  * Story_Photo, the shot just taken. */
 constexpr int kPhaseNormal = 32;
 constexpr int kPhasePhoto = 33;
+constexpr int kPhasePeeping = 45;
 
 /* One-shot presses waiting, as pad bits: each is held for one read and then
  * left up for one, so two in a row are two edges. */
@@ -66,7 +68,8 @@ int InPlay()
     {
         return 0;
     }
-    return ctrl->leaf->id == kPhaseNormal || ctrl->leaf->id == kPhasePhoto;
+    return ctrl->leaf->id == kPhaseNormal || ctrl->leaf->id == kPhasePhoto ||
+           (ctrl->leaf->id == kPhasePeeping && PeepStateIsLook());
 }
 
 int FinderUp(const PLYR_WRK *plyr)

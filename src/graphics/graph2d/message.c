@@ -204,6 +204,14 @@ static u_long *SetFontTex(u_long *pbuf, u_long tex0, int bank)
     return pbuf + 8;
 }
 
+#ifdef REIPAN_SLPS_25544_CHS
+void MsgCacheFontTextures(void)
+{
+    for (int bank = 0; bank < FNTDAT_BANK_NUM; ++bank)
+        ReiPan_RendererCacheFontAtlas(bank, (const sceGsTex0 *)&fntdat[bank].tex0);
+}
+#endif
+
 static void DrawFontCell(const MSG_FONT_CELL &cell, int fn, u_int z, float x, float y,
                          float scale, int width, u_char r, u_char g, u_char b, u_char a)
 {

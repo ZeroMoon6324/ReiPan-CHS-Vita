@@ -437,8 +437,16 @@ static int MenuMouseBoxOnScreen(const ReiPan_MenuBox *box)
            && box->y < y1 && box->y + box->h > y0;
 }
 
+static int MenuMouseIsPeeping(void)
+{
+    const GPHASE_NODE *leaf = GetGPhaseCtrl()->leaf;
+    return leaf != nullptr && leaf->id == 45;  // Story_Peeping
+}
+
 static void MenuMouseHints(void)
 {
+    if (MenuMouseIsPeeping())
+        return;
     const capCtl *cap = GetCmnFadeLayer();
 
     // capCtl's idle label is the free-play prompt (peep, push ...): not a menu.
@@ -579,7 +587,8 @@ void MenuMouseAskedPad(u_int mask)
 
     const GPHASE_CTRL *ctrl = GetGPhaseCtrl();
 
-    if (ctrl->leaf != nullptr && ctrl->leaf->id != MM_PHASE_NORMAL && ctrl->leaf->id != MM_PHASE_PHOTO)
+    if (ctrl->leaf != nullptr && ctrl->leaf->id != MM_PHASE_NORMAL &&
+        ctrl->leaf->id != MM_PHASE_PHOTO && !MenuMouseIsPeeping())
         ReiPan_MenuMouseBegin(0, nullptr);
 }
 

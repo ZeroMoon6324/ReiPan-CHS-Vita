@@ -132,6 +132,7 @@ static int   MenuFileCsrGetNum(int csr);
 static void  MenuFileCsrInit(void);
 static void  MenuFileCsrRelease(void);
 static int   MenuFileCsrMouse(int csr, int focus);
+static int   MenuFileArrowMouse(void);
 static void  MenuFileCsrUpdate(int csr);
 static void  MenuFileCsrPagePrev(int csr);
 static void  MenuFileCsrPageNext(int csr);
@@ -358,6 +359,17 @@ static short MenuFileListPad(void)
         return MENU_FILE_FIRST_PHASE;
     }
     focus = MenuFileGetFocus();
+    const int arrow = MenuFileArrowMouse();
+    if (arrow != 0)
+    {
+        MenuFileSetFocus(MENU_FILE_CSR_ROW);
+        if (arrow < 0)
+            MenuFileCsrPagePrev(MENU_FILE_CSR_ROW);
+        else
+            MenuFileCsrPageNext(MENU_FILE_CSR_ROW);
+        SndSePlay(MENU_FILE_SE_TURN, 100, 0x1000, 0, nullptr, 0);
+        return -1;
+    }
     const int tab = MenuFileCsrMouse(MENU_FILE_CSR_TAB, focus);
     if (tab >= 0)
     {
@@ -1020,6 +1032,23 @@ static void MenuFileArrowInit(void)
 
 static void MenuFileArrowRelease(void)
 {
+}
+
+static int MenuFileArrowMouse(void)
+{
+    const int handle = BpCtlGetHandleByFileNo(GetMenuLangFileNo());
+    const int page = MenuFileCsrGetPage(MENU_FILE_CSR_ROW);
+    ReiPan_MenuBox box;
+    if (!ReiPan_MenuMouseBegin(0, nullptr))
+        return 0;
+    if (page > 0 && ReiPan_MenuMouseItemBox(handle, MENU_FILE_ITEM_ARROW_UP, &box)
+        && ReiPan_MenuMouseClick(box.x, box.y, box.w, box.h))
+        return -1;
+    if (page < MenuFileCsrGetLastPage(MENU_FILE_CSR_ROW)
+        && ReiPan_MenuMouseItemBox(handle, MENU_FILE_ITEM_ARROW_DN, &box)
+        && ReiPan_MenuMouseClick(box.x, box.y, box.w, box.h))
+        return 1;
+    return 0;
 }
 
 // FF3 0x00205f08

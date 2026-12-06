@@ -29,6 +29,8 @@
 #include "ingame/plyr/player.h"         // PLYR_WRK
 #include "ingame/plyr/plyr_sub.h"       // PlyrGetJointPos
 #include "ingame/plyr/unit_ctl.h"       // OutSightChk, GetLength2D
+#include "outgame/option.h"
+#include "reipan/io/reipan_game_mouse.h"
 #include "sdk/libvu0.h"
 #include "system/eeiop/cd_file_dat.h"   // CAM_RAIL_ECB
 #include "system/eeiop/cddat.h"         // GetFileSize
@@ -510,7 +512,7 @@ static void CamStanceLookPos(float *out, float *rot, float *center)
 // 20 ahead of cam toward tgt's direction at that pitch.
 // FF3 0x001389c0.
 
-static void CamStancePitchCtrl(float *tgt, float *cam)
+static void CamStancePitchCtrl(float *tgt, float *cam, float mouse_pitch)
 {
     sceVu0FVECTOR rot;
 
@@ -527,6 +529,7 @@ static void CamStancePitchCtrl(float *tgt, float *cam)
     {
         cam_stance.pitch -= cam_stance.pitch_step;
     }
+    cam_stance.pitch += mouse_pitch;
     if (0.0f < cam_stance.pitch)
     {
         cam_stance.pitch = 0.0f;
@@ -566,6 +569,13 @@ void CamStanceMain(void)
     sceVu0CopyVector(base, cam_stance.base);
     floor = ingame_wrk.plyr_wrk->floor;
 
+    ReiPan_GameMouseRequestLook();
+    float mouse_yaw, mouse_pitch;
+    ReiPan_GameMouseLook(&mouse_yaw, &mouse_pitch);
+    if (GetOptionWrk()->now.b09 == 1)
+        mouse_pitch = -mouse_pitch;
+    cam_stance.yaw += mouse_yaw / (2.0f * CAM_PI);
+
     if (CheckPadNowPlaySe(0x2000, -1, 0) != 0)              // right
     {
         cam_stance.yaw += cam_stance.yaw_step;
@@ -602,7 +612,7 @@ void CamStanceMain(void)
     cam_stance.dist_old = d;
 
     sceVu0CopyVector(tgt, cam_stance.base);
-    CamStancePitchCtrl(tgt, cam);
+    CamStancePitchCtrl(tgt, cam, mouse_pitch);
     sceVu0CopyVector(cam_stance_tgt, tgt);
 
     gra3dcamSetPosition(cam);

@@ -1446,6 +1446,9 @@ MeshArena g_mesh_index_arena;
 std::vector<InFlightMeshSubmission> g_inflight_mesh_submissions;
 // Optional PNGs are read once per bank; restarting picks up replacement files.
 TextureEntry g_hd_font_textures[10]{};
+#ifdef REIPAN_SLPS_25544_CHS
+TextureEntry g_disc_font_atlases[10]{};
+#endif
 bool g_hd_font_attempted[10]{};
 FontTextureEntry g_font_textures[kFontTextureBankCount];
 TextureEntry *g_current_font_texture;
@@ -14497,6 +14500,26 @@ void ReiPan_RendererSetFontTexture(int bank, const sceGsTex0 *tex0)
     g_current_font_texture = GetFontTexture(bank, tex0);
 }
 
+#ifdef REIPAN_SLPS_25544_CHS
+void ReiPan_RendererCacheFontAtlas(int bank, const sceGsTex0 *tex0)
+{
+    if (bank < 0 || bank >= 10 || tex0 == nullptr)
+        return;
+    TextureEntry &atlas = g_disc_font_atlases[bank];
+    if (atlas.texture != nullptr || !EnsureRenderer())
+        return;
+
+    // Decode immediately after the font load, before 2D assets reuse its GS
+    // addresses. Upload synchronously so text never draws from an unfilled atlas.
+    const unsigned char *rgba = ReiPan_GsDownloadTexture((sceGsTex0 *)tex0, nullptr);
+    if (rgba == nullptr)
+        return;
+    atlas.width = 1 << tex0->TW;
+    atlas.height = 1 << tex0->TH;
+    atlas.texture = CreateTexture(atlas.width, atlas.height, rgba);
+}
+#endif
+
 void ReiPan_RendererBeginFrame(void)
 {
     if (!EnsureRenderer())
@@ -15713,7 +15736,13 @@ static void DrawTexturedQuadImpl(const sceGsTex0 *tex0,
     {
         raw_alpha = g_2d_alpha_test_scope > 0 && g_gs_alpha_test_raw[0] != 0.0f &&
                     tex0 != nullptr && tex0->TCC != 0 && font_bank < 0 && !video_draw;
-        TextureEntry *entry = GetTexture(tex0, raw_alpha);
+        TextureEntry *entry = nullptr;
+#ifdef REIPAN_SLPS_25544_CHS
+        if (font_bank >= 0 && font_bank < 10)
+            entry = &g_disc_font_atlases[font_bank];
+        else
+#endif
+            entry = GetTexture(tex0, raw_alpha);
         if (entry == nullptr || entry->texture == nullptr)
         {
             return;

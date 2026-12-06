@@ -35,7 +35,7 @@
 #include "system/pad/pad_ctrl.h"        // CheckPadTrgPlaySe, pad_key
 #include "system/pad/vib_pulse.h"       // VibPulseReqDist, VibPulseClear, VibPulseMain
 #include "sdk/libvu0.h"
-#include "ingame/menu/menu_mouse.h"    // PC: the mouse in menus
+#include "reipan/io/reipan_game_mouse.h"
 
 #define PEEP_LOOK_SPEED     0.10471975f         // sdata 0x3717f4: 6 degrees (/ look_dist)
 #define PEEP_LOOK_SLOW      0.7f                // sdata 0x3717f8: slows over the last 30% of the limit
@@ -264,6 +264,46 @@ void PeepLookCtrl(void)
         return;
     if (v == nullptr)                   // PC: no record selected
         return;
+
+    ReiPan_GameMouseRequestLook();
+    float mouse_yaw, mouse_pitch;
+    if (ReiPan_GameMouseLook(&mouse_yaw, &mouse_pitch))
+    {
+        if (GetOptionWrk()->now.b09 == 1)
+            mouse_pitch = -mouse_pitch;
+
+        // Rightward mouse motion matches positive stick X, which lowers look.y.
+        const float deltas[] = {mouse_pitch, -mouse_yaw};
+        const float look_limits[] = {v->look_x_max, v->look_y_max};
+        const float slide_limits[] = {v->slide_y_max, v->slide_x_max};
+        for (int axis = 0; axis < 2; ++axis)
+        {
+            if (deltas[axis] == 0.0f)
+                continue;
+            const float sign = deltas[axis] > 0.0f ? 1.0f : -1.0f;
+            const float limit = look_limits[axis] * sign;
+            const float step = fabsf(deltas[axis]);
+            if (sign > 0.0f)
+                PeepStepUp(limit, step, &peep_wrk.look[axis]);
+            else
+                PeepStepDown(limit, step, &peep_wrk.look[axis]);
+            const int slide_axis = 1 - axis;
+            const float slide_sign = axis == 0 ? -sign : sign;
+            const float slide_limit = slide_limits[axis] * slide_sign;
+            const float push = PeepSlideSpeed(peep_wrk.look[axis], limit)
+                               * fminf(step / (PEEP_LOOK_SPEED / v->look_dist), 1.0f);
+            if (slide_sign > 0.0f)
+            {
+                PeepStepUp(slide_limit, push, &peep_wrk.push[slide_axis]);
+                PeepStepUp(slide_limit - peep_wrk.push[slide_axis], 0.0f, &peep_wrk.slide[slide_axis]);
+            }
+            else
+            {
+                PeepStepDown(slide_limit, push, &peep_wrk.push[slide_axis]);
+                PeepStepDown(slide_limit - peep_wrk.push[slide_axis], 0.0f, &peep_wrk.slide[slide_axis]);
+            }
+        }
+    }
 
     GetStickRaw(5, &lx, &ly);
     GetStickRaw(6, &rx, &ry);
@@ -576,7 +616,6 @@ int one_Story_Peeping(void)
 
     if (peep_step == 3 && !IsLockTblOn(3))
     {
-        ReiPan_MenuMouseConfirm();      // PC: a click steps back from the peephole
         if (CheckPadTrgPlaySe((u_short)pad_key[PAD_KEY_OK], -1, 0))
         {
             if (!PlyrIsFinderModeOff())

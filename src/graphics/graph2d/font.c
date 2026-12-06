@@ -9,6 +9,7 @@
 #include "graphics/graph2d/font.h"
 
 #include "graphics/graph2d/tim2.h"      // PK4SendVram
+#include "graphics/graph2d/message.h"
 #include "reipan/reipan_memory.h"       // PC: ReiPan_GetHostPointer
 #include "system/eeiop/cd_file_dat.h"   // FONT_TEX_PK4, FONT_EX_TEX_PK4
 #include "system/os/eecdvd.h"           // LoadReq
@@ -26,6 +27,9 @@ void FontTexLoadReq(void)
 void FontTexSendVram(void)
 {
     PK4SendVram(ReiPan_GetHostPointer(FONT_TEX_ADRS), 0, -1, -1);
+#ifdef REIPAN_SLPS_25544_CHS
+    MsgCacheFontTextures();
+#endif
 }
 
 #ifdef REIPAN_SLPS_25544_CHS

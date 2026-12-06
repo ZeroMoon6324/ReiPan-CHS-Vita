@@ -909,6 +909,9 @@ void ReiPan_RendererDrawSkyQuad(const sceGsTex0 *tex0,
                                 unsigned char b,
                                 unsigned char a);
 void ReiPan_RendererSetFontTexture(int bank, const sceGsTex0 *tex0);
+#ifdef REIPAN_SLPS_25544_CHS
+void ReiPan_RendererCacheFontAtlas(int bank, const sceGsTex0 *tex0);
+#endif
 void ReiPan_RendererDrawFontQuad(const float *xy,
                                  const float *uv,
                                  unsigned char r,

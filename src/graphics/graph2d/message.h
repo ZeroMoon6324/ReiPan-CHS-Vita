@@ -161,6 +161,9 @@ int  MsgIsPageWait(void);                                   // FF3 0x0020de28
 void SetFontEnv(void);                                      // FF3 0x0020c498
 // SetFontEnv plus alpha/Z test and the Z buffer.
 void SetFontEnvZ(void);                                     // FF3 0x0020c510
+#ifdef REIPAN_SLPS_25544_CHS
+void MsgCacheFontTextures(void);
+#endif
 
 #ifdef REIPAN_SLPS_25544_CHS
 void MsgDrawButtonPrompt(int button, int x, int y, int width, int height, int alpha);
