@@ -33,9 +33,10 @@
 
 1. 安装 `libshacccg.suprx`（vitaGL 运行时编译着色器需要），方法见 [这篇指南](https://samilops2.gitbook.io/vita-troubleshooting-guide/shader-compiler/extract-libshacccg.suprx)。
 2. 建议安装 [CapUnlocker](https://github.com/GrapheneCt/CapUnlocker)，可以多用一个 CPU 核心和更多内存。
-3. 安装 VPK（在 [Releases](../../releases) 页面下载）。
-4. 把扑家汉化组的日版汉化 ISO（SLPS-25544）放到 `ux0:data/zero3chs/binary/`。可以放解包后的文件（`IMG_BD.BIN`、`ZERO3.FHD`、`SLPS_255.44` 等），也可以直接放整个 ISO，命名为 `zero3.iso`。
-5. 存档写在 `ux0:data/Mikompilation/ReiPan-CHS/`，日志是同一目录下的 `reipan.log`（正式版只记录警告和错误）。
+3. **建议超频到 500 MHz 以获得最佳体验。** 游戏启动时会把 CPU 设为系统允许的最高频率 444 MHz；要到 500 MHz，需要用超频插件（例如 [PSVshell](https://github.com/Electry/PSVshell)）为本游戏设置 500 MHz。
+4. 安装 VPK（在 [Releases](../../releases) 页面下载）。
+5. 把扑家汉化组的日版汉化 ISO（SLPS-25544）放到 `ux0:data/zero3chs/binary/`。可以放解包后的文件（`IMG_BD.BIN`、`ZERO3.FHD`、`SLPS_255.44` 等），也可以直接放整个 ISO，命名为 `zero3.iso`。
+6. 存档写在 `ux0:data/Mikompilation/ReiPan-CHS/`，日志是同一目录下的 `reipan.log`（正式版只记录警告和错误）。
 
 ## 编译（Windows + Docker Desktop）
 
