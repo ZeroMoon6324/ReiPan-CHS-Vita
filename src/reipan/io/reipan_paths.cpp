@@ -651,7 +651,10 @@ bool g_slps_ready = false;
 bool MountSlpsImage(const std::string &path)
 {
     ReiPanIso9660::Image image;
-    if (image.Open(path) != ReiPanIso9660::OpenResult::Ok)
+    const ReiPanIso9660::OpenResult opened = image.Open(path);
+    SDL_Log("ReiPan paths: image %s: open=%d size=%llu", path.c_str(), (int)opened,
+            (unsigned long long)image.Size());
+    if (opened != ReiPanIso9660::OpenResult::Ok)
         return false;
 
     ReiPanIso9660::Entry archive, table, boot;
@@ -659,7 +662,18 @@ bool MountSlpsImage(const std::string &path)
         return image.Find(name, entry) && !entry.directory && entry.offset <= image.Size() &&
                entry.size <= image.Size() - entry.offset;
     };
-    if (!find("IMG_BD.BIN", archive) || !find("ZERO3.FHD", table) || !find("SLPS_255.44", boot) ||
+    const bool found_archive = find("IMG_BD.BIN", archive);
+    const bool found_table = find("ZERO3.FHD", table);
+    const bool found_boot = find("SLPS_255.44", boot);
+    SDL_Log("ReiPan paths:   IMG_BD.BIN %d @%llu +%llu (want +%llu, need %llu to the end, have %llu)",
+            (int)found_archive, (unsigned long long)archive.offset, (unsigned long long)archive.size,
+            (unsigned long long)ReiPanSlpsData::kArchiveDirectorySize,
+            (unsigned long long)ReiPanSlpsData::kArchiveSize,
+            (unsigned long long)(image.Size() - archive.offset));
+    SDL_Log("ReiPan paths:   ZERO3.FHD %d @%llu +%llu   SLPS_255.44 %d @%llu +%llu",
+            (int)found_table, (unsigned long long)table.offset, (unsigned long long)table.size,
+            (int)found_boot, (unsigned long long)boot.offset, (unsigned long long)boot.size);
+    if (!found_archive || !found_table || !found_boot ||
         archive.size != ReiPanSlpsData::kArchiveDirectorySize ||
         ReiPanSlpsData::kArchiveSize > image.Size() - archive.offset)
         return false;
@@ -710,6 +724,7 @@ bool MountSlpsRoot(const std::string &dir)
         return SDL_ENUM_CONTINUE;
     }, &images);
     std::sort(images.begin(), images.end());
+    SDL_Log("ReiPan paths: %u disc image(s) in %s", (unsigned)images.size(), dir.c_str());
     for (const std::string &image : images)
     {
         if (MountSlpsImage(dir + image))

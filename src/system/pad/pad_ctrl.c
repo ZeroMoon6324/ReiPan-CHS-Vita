@@ -192,14 +192,21 @@ void PadLockReset(int pad)
 // FF3 0x002259b8.
 void PadKeyUpdate(void)
 {
-    const u_int *src = pad_key_cfg[GetOptionWrk()->now.pad_cfg];
+    const int cfg = GetOptionWrk()->now.pad_cfg;
 
     for (int i = 0; i < PAD_KEY_NUM; i++)
-        pad_key[i] = src[i];
+        pad_key[i] = PadKeyGetConfig(cfg, i);
 }
 
 // FF3 0x00225a28.
 u_int PadKeyGetConfig(int cfg, int key)
 {
+#ifdef REIPAN_VITA
+    /* Vita: cancel on the PS2 circle -- the Vita's cross (reipan_input.cpp
+     * binds them crossed over) -- instead of triangle, which then only
+     * raises the camera. */
+    if (key == PAD_KEY_CANCEL)
+        return 0x0020;
+#endif
     return pad_key_cfg[cfg][key];
 }

@@ -37,6 +37,9 @@
 #include "reipan/rendering/reipan_graph3d.h"        // PC: ReiPan_Graph3dDrawPresetMesh
 #include "reipan/rendering/reipan_renderer.h"       // PC: ReiPan_RendererShadow*
 #include "sdk/libgraph.h"                           // SCE_GS_*
+#if defined(REIPAN_VITA)
+extern "C" unsigned int ReiPan_VitaDebugBits(void);
+#endif
 #include "system/os/system.h"                       // GetSysWrk, GetPacketBufMgr
 
 #define SHADOW_VU1MPG           0x2e6ac0    // the projection pass's VU1 program (EE address)
@@ -1066,6 +1069,14 @@ void gra3dshadowDrawSGD(SGDFILEHEADER *pSGDTop, SGDCOORDINATE *pCoord, int iBloc
     // PC: the host keeps view / projection in the renderer, not in the struct.
     ReiPan_RendererShadowSaveCamera();
 
+#if defined(REIPAN_VITA)
+    // PC (Vita): there is no shadow map, so the caster pass and the receiver
+    // pass draw nothing (ReiPan_RendererShadowBegin*) -- yet walking them
+    // re-skinned the character and re-walked the rooms around it every frame.
+    // Debug bit 134217728 walks them as before (A/B).
+    if ((ReiPan_VitaDebugBits() & 134217728u) == 0)
+        return;
+#endif
     if (_IsDraw() != 0)
     {
         _RenderShadow(pSGDTop, pCoord, iBlock);

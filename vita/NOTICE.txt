@@ -1,0 +1,21 @@
+ReiPan Vita -- unofficial PS Vita build of ReiPan-SimplifiedChinese (modified version)
+
+Original Simplified Chinese project: ReiPan-SimplifiedChinese
+Maintainer:                          kasumi-ko
+Original repository:                 https://github.com/kasumi-ko/ReiPan-SimplifiedChinese
+Upstream repository:                 https://github.com/Mikompilation/ReiPan
+License:                             GNU Affero General Public License v3.0 (see LICENSE)
+Based on revision:                   e1aa9d4b7cfeac799c660310f9004bc3464dff86
+Modifications:                       Vita host layer in vita/ (vitaGL renderer, render threads,
+                                     boot code, build files, LiveArea pictures); changes to the
+                                     game sources marked REIPAN_VITA (32-bit layout, IOP memory,
+                                     Vita button layout and prompts, performance work);
+                                     desktop renderer and ImGui/RmlUi menus left out of the build.
+Build origin:                        local, unofficial build -- not a maintainer-published release.
+
+This is not an official release of ReiPan or ReiPan-SimplifiedChinese, and it
+is not endorsed by their authors.  No game data is included: the SLPS-25544
+Simplified Chinese disc image must be supplied by the user.
+
+Fatal Frame / Zero and all related names, characters, art, music and program
+code belong to KOEI TECMO GAMES CO., LTD. and the other respective rights holders.

@@ -414,9 +414,14 @@ bool HasCompleteArchive(const char *archive, const std::vector<File> &files)
         if (magic == nullptr || (file.stored & 1) != 0 || file.size != (file.stored >> 1) ||
             !ReiPan_FileReadAt(archive, file.Offset(), found, sizeof(found)) ||
             std::memcmp(found, magic, sizeof(found)) != 0)
+        {
+            SDL_Log("ReiPan: mount check: appended %s%s at %llu does not check out",
+                    file.folder, file.name, (unsigned long long)file.Offset());
             return false;
+        }
         ++tail_files;
     }
+    SDL_Log("ReiPan: mount check: %d of 95 appended resources", tail_files);
     return tail_files == 95;
 }
 
@@ -557,13 +562,38 @@ Bytes WriteCatalog(const std::vector<File> &files)
 
 bool Mount(const char *catalog, const char *archive, const char *boot)
 {
+    SDL_Log("ReiPan: mount check: catalog %lld (want 276590), boot %lld (want 2576344), archive %lld (want %llu)",
+            (long long)ReiPan_FileSize(catalog), (long long)ReiPan_FileSize(boot),
+            (long long)ReiPan_FileSize(archive), (unsigned long long)kArchiveSize);
     if (ReiPan_FileSize(catalog) != 276590 || ReiPan_FileSize(boot) != 2576344)
         return false;
     const Bytes fhd = ReadChecked(catalog, 0, 276590, 0xd9294c49);
-    const Bytes elf = ReadChecked(boot, 0, 2576344, 0xc4e40660);
+    Bytes elf(2576344);
+    if (!ReiPan_FileReadAt(boot, 0, elf.data(), elf.size()))
+        elf.clear();
+    const uint32_t elf_crc = elf.empty() ? 0 : uint32_t(crc32(0, elf.data(), uInt(elf.size())));
+    SDL_Log("ReiPan: mount check: catalog crc %s, boot crc %08x (known c4e40660)",
+            fhd.empty() ? "BAD" : "ok", (unsigned)elf_crc);
+#ifdef REIPAN_VITA
+    // Some copies of the Chinese disc carry an SLPS_255.44 of the same size
+    // with different bytes.  Only its font-width table is used, and
+    // FontWidths() validates that on its own (pointers in range, every width
+    // 0..24), so an unknown checksum is accepted when the table checks out.
+    if (!elf.empty() && elf_crc != 0xc4e40660u)
+    {
+        if (FontWidths(elf).empty())
+            elf.clear();
+        else
+            SDL_Log("ReiPan: SLPS_255.44 differs from the known one; its font widths check out, using it");
+    }
+#else
+    if (elf_crc != 0xc4e40660u)
+        elf.clear();
+#endif
     if (fhd.empty() || elf.empty())
         return false;
     const std::vector<File> native = NativeFiles(fhd);
+    SDL_Log("ReiPan: mount check: %u catalog entries", (unsigned)native.size());
     if (native.empty() || !HasCompleteArchive(archive, native))
         return false;
 
@@ -572,6 +602,9 @@ bool Mount(const char *catalog, const char *archive, const char *boot)
     Bytes messages = ReadChecked(archive, message_file.Offset(), 210509, 0x6abbc77e);
     const Bytes original_subtitles = ReadChecked(archive, subtitle_file.Offset(), 3288, 0xad0c57bb);
     Bytes widths = FontWidths(elf);
+    SDL_Log("ReiPan: mount check: messages %s, subtitles %s, font widths %s",
+            messages.empty() ? "BAD" : "ok", original_subtitles.empty() ? "BAD" : "ok",
+            widths.empty() ? "BAD" : "ok");
     if (messages.empty() || original_subtitles.empty() || widths.empty())
         return false;
     RefineMessageWording(messages);

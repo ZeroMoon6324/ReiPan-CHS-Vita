@@ -47,6 +47,14 @@ enum PAD_KEY
 };
 #define PAD_KEY_CFG_NUM 3                   // button layouts (option setting)
 
+// The album's erase button: circle on the PS2.  The Vita build cancels with
+// the PS2 circle (PadKeyGetConfig), so erase moves to triangle there.
+#ifdef REIPAN_VITA
+#define ALBUM_PAD_ERASE 0x0010
+#else
+#define ALBUM_PAD_ERASE 0x0020
+#endif
+
 extern u_int pad_key[PAD_KEY_NUM];                          // data 0x32dd08
 extern u_int pad_key_cfg[PAD_KEY_CFG_NUM][PAD_KEY_NUM];     // data 0x32dd70
 

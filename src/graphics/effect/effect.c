@@ -208,19 +208,33 @@ void EffectsReleaseAll(void)
     }
 }
 
+#if defined(REIPAN_VITA)
+extern "C" void ReiPan_IngameMarkEffect(int step);
+#define EFF_MARK(n) ReiPan_IngameMarkEffect(n)
+#else
+#define EFF_MARK(n)
+#endif
+
 // FF3 0x00157150
 void EffectDrawMain(u_int flag)
 {
     (void)flag;                         // passed on to EffectControl, which ignores it
 
     InitEffectsEF();
+    EFF_MARK(0);
     if (IsMoviePhase() == 0)
         IgEffectMain();
+    EFF_MARK(1);
     EffectControl(0);
+    EFF_MARK(2);
     EffectControl(1);
+    EFF_MARK(3);
     BrightnessAdjustmentFilterDraw(1.0f, 0, 0, 0x280, 0x1c0);
+    EFF_MARK(4);
     EffectControl(2);
+    EFF_MARK(5);
     EffSealDoorBurnDraw();
+    EFF_MARK(6);
 
     ReiPan_EffDebugOverlay();           // PC: the Debug menu's light cone (effect_sub.c)
 }

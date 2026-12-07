@@ -53,7 +53,7 @@ extern "C" __declspec(dllimport) size_t __stdcall VirtualQuery(
 #define IOP_MEM_RESERVE     0x00002000
 #define IOP_MEM_FREE        0x00010000
 #define IOP_PAGE_READWRITE  0x00000004
-#else
+#elif !defined(__vita__)
 #include <sys/mman.h>
 #endif
 
@@ -63,6 +63,9 @@ extern "C" __declspec(dllimport) size_t __stdcall VirtualQuery(
 
 #include <stdlib.h>
 #include <string.h>
+#if defined(__vita__)
+extern "C" void ReiPan_VitaBackgroundThread(const char *what);  // vita_boot.cpp: off core 0
+#endif
 
 #define IOP_MAX_THREADS 32
 #define IOP_MAX_SEMA    64
@@ -237,6 +240,9 @@ static int SDLCALL IopThreadMain(void *data)
     IopThread *th = (IopThread *)data;
 
     SDL_SetTLS(&iop_thread_tls, th, NULL);
+#if defined(__vita__)
+    ReiPan_VitaBackgroundThread("iop");
+#endif
 
     /* A hint only -- see the note at the top of this file. */
     if (th->priority <= 12)
@@ -643,6 +649,9 @@ static int SDLCALL IopTimerMain(void *data)
     IopTimer *timer   = (IopTimer *)data;
     Uint64    interval = (Uint64)(timer->compare ? timer->compare : 1000) * 1000ULL;
     Uint64    next     = SDL_GetTicksNS() + interval;
+#if defined(__vita__)
+    ReiPan_VitaBackgroundThread("iop-timer");
+#endif
 
     while (timer->running && !iop_shutdown)
     {
@@ -808,6 +817,12 @@ static u_char *IopArenaTry(uintptr_t hint, int size)
                            IOP_MEM_RESERVE | IOP_MEM_COMMIT,
                            IOP_PAGE_READWRITE);
     return (u_char *)p;
+#elif defined(__vita__)
+    /* Vita: no way to place memory at a chosen address; the callers fall
+     * back to calloc(). */
+    (void)hint;
+    (void)size;
+    return NULL;
 #else
     void *p = mmap((void *)hint, (size_t)size, PROT_READ | PROT_WRITE,
                    MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
@@ -1207,7 +1222,13 @@ int ReiPan_IopMemIsBareOffset(const void *addr)
         (const u_char *)addr < iop_arena + iop_arena_size)
         return 0;
 
+#if defined(__vita__)
+    /* Vita: every host address is above 0x81000000, and the arena is a heap
+     * block -- static data sits below it.  Only the fake map above is bare. */
+    return 0;
+#else
     return iop_arena != NULL && (uintptr_t)addr < (uintptr_t)iop_arena;
+#endif
 }
 
 /* The IOP had 2 MB, and PrintIOPMem() only ever prints these. */

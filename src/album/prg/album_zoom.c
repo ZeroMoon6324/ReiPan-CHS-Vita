@@ -143,7 +143,7 @@ int one_Album_Zoom(void)
         AlbumViewSelectSlot(AlbumDispGetCurAlbum(), AlbumDispGetCurPhoto());
         return 0;
     }
-    if (CheckPadTrgPlaySe(0x0020, -1, 0))                               // circle
+    if (CheckPadTrgPlaySe(ALBUM_PAD_ERASE, -1, 0))                      // circle (Vita: triangle)
     {
         r = AlbumEditEraseReq();
         if (r == 0)

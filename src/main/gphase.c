@@ -19,6 +19,7 @@
 
 #include <stdio.h>                  // printf (PC: unwritten-phase report)
 #include <stdlib.h>
+#include <SDL3/SDL_log.h>
 
 #include "main/main.h"              // phase 0: *_super
 #include "album/prg/album_edit.h"  // phases 8, 24..26, 52, 54, 78
@@ -510,9 +511,69 @@ static int GPhaseCallInit(short id)
 // is applied at once.
 // FF3 0x001d3b78.
 
+#if defined(REIPAN_VITA)
+/* Where the frame goes outside the renderer: each phase's pre / one / after,
+ * exclusive of the phases below it (logged with perf:). */
+extern "C" unsigned long long ReiPan_VitaNowNs(void);
+static unsigned long long s_phase_ns[GPHASE_NUM][3];
+static unsigned int s_phase_n[GPHASE_NUM][3];
+struct PhaseTimer
+{
+    short id;
+    int kind;
+    unsigned long long t;
+    PhaseTimer(short i, int k) : id(i), kind(k), t(ReiPan_VitaNowNs()) {}
+    ~PhaseTimer()
+    {
+        if (id >= 0 && id < GPHASE_NUM)
+        {
+            s_phase_ns[id][kind] += ReiPan_VitaNowNs() - t;
+            s_phase_n[id][kind]++;
+        }
+    }
+};
+#define PHASE_TIMER(id, kind) PhaseTimer phase_timer_(id, kind)
+
+extern "C" void ReiPan_GPhaseProfileLog(unsigned frames)
+{
+    const double f = frames > 0 ? (double)frames : 1.0;
+    static const char kKind[3] = {'p', 'o', 'a'};
+    char line[600];
+    int len = snprintf(line, sizeof(line), "phases (ms/f):");
+    for (int pick = 0; pick < 10; pick++)
+    {
+        int best_id = -1, best_k = 0;
+        unsigned long long best = 0;
+        for (int i = 0; i < GPHASE_NUM; i++)
+            for (int k = 0; k < 3; k++)
+                if (s_phase_ns[i][k] > best)
+                {
+                    best = s_phase_ns[i][k];
+                    best_id = i;
+                    best_k = k;
+                }
+        if (best_id < 0 || len >= (int)sizeof(line) - 32)
+            break;
+        len += snprintf(line + len, sizeof(line) - (size_t)len, " %d%c %.1f", best_id,
+                        kKind[best_k], (double)best / 1e6 / f);
+        s_phase_ns[best_id][best_k] = 0;
+    }
+    SDL_Log("%s", line);
+    for (int i = 0; i < GPHASE_NUM; i++)
+        for (int k = 0; k < 3; k++)
+        {
+            s_phase_ns[i][k] = 0;
+            s_phase_n[i][k] = 0;
+        }
+}
+#else
+#define PHASE_TIMER(id, kind)
+#endif
+
 static int GPhaseCallOne(short id)
 {
     int ret;
+    PHASE_TIMER(id, 1);
 
     if (one_func[id] == nullptr)
     {
@@ -564,6 +625,7 @@ static int GPhaseCallEndWait(short id)
 
 static void GPhaseCallPre(short id)
 {
+    PHASE_TIMER(id, 0);
     if (pre_func[id] != nullptr)
     {
         pre_func[id]();
@@ -579,6 +641,7 @@ static void GPhaseCallPre(short id)
 
 static void GPhaseCallAfter(short id)
 {
+    PHASE_TIMER(id, 2);
     if (after_func[id] != nullptr)
     {
         after_func[id]();

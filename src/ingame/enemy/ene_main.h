@@ -254,6 +254,9 @@ struct ENEALG_WRK                       /* 0xd0 on the EE */
     /* 0xc4 */ u_char  *cur;            // the address of the opcode running (EneAlgCtrl)
     /* 0xc8 */ u_char   var[8];         // the scripts' variables (EJobC23 / EJobC24 set them, also on the linked enemies; EJobC44 picks one at random)
 };
+// The EE kept these pointers in 8-byte slots, which only a 64-bit host
+// reproduces; a 32-bit host packs them and every offset below moves.
+#if UINTPTR_MAX > 0xffffffffu
 static_assert(offsetof(ENEALG_WRK, stack_b) == 0x08, "ENEALG_WRK.stack_b");
 static_assert(offsetof(ENEALG_WRK, stack_p) == 0x88, "ENEALG_WRK.stack_p");
 static_assert(offsetof(ENEALG_WRK, bcomm_add_top) == 0x90, "ENEALG_WRK.bcomm_add_top");
@@ -269,6 +272,7 @@ static_assert(offsetof(ENEALG_WRK, cnt) == 0xbe, "ENEALG_WRK.cnt");
 static_assert(offsetof(ENEALG_WRK, cur) >= 0xc4, "ENEALG_WRK.cur (EE 0xc4)");
 static_assert(offsetof(ENEALG_WRK, var) >= 0xc8, "ENEALG_WRK.var (EE 0xc8)");
 static_assert(sizeof(ENEALG_WRK) >= 0xd0, "ENEALG_WRK (EE 0xd0 bytes)");
+#endif
 
 // ENE_WRK.state (+0x4cc), EnemyWrkOne's switch.
 enum ENE_STATE
@@ -453,6 +457,7 @@ struct ENE_WRK                          /* 0x700 on the EE */
 static_assert(offsetof(ENE_WRK, jpos1) == 0x010, "ENE_WRK.jpos1");
 static_assert(offsetof(ENE_WRK, jpos7) == 0x030, "ENE_WRK.jpos7");
 static_assert(offsetof(ENE_WRK, jpos_ex) == 0x040, "ENE_WRK.jpos_ex");
+#if UINTPTR_MAX > 0xffffffffu  // follows ENEALG_WRK's 64-bit host layout
 static_assert(offsetof(ENE_WRK, follow) >= 0x175, "ENE_WRK.follow (EE 0x175)");
 static_assert(offsetof(ENE_WRK, rot_keep) >= 0x178, "ENE_WRK.rot_keep (EE 0x178)");
 static_assert(offsetof(ENE_WRK, flags) >= 0x180, "ENE_WRK.flags (EE 0x180)");
@@ -472,6 +477,7 @@ static_assert(offsetof(ENE_WRK, rg) >= 0x2b4, "ENE_WRK.rg (EE 0x2b4)");
 static_assert(offsetof(ENE_WRK, blink) >= 0x400, "ENE_WRK.blink (EE 0x400)");
 static_assert(offsetof(ENE_WRK, mot_scr) >= 0x58c, "ENE_WRK.mot_scr (EE 0x58c)");
 static_assert(offsetof(ENE_WRK, turn_pos) >= 0x6e0, "ENE_WRK.turn_pos (EE 0x6e0)");
+#endif
 
 #define ENE_WRK_MAX 16
 extern ENE_WRK ene_wrk[ENE_WRK_MAX];    // data 0x2fa3a0

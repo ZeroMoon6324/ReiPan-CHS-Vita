@@ -784,6 +784,14 @@ void WaitVBlank(void)
         native_pending_fields = 0;
         remain = target - count;
         waits = remain > 0 ? remain : kGameTicksPerDiscFrame == 1;
+#ifdef REIPAN_VITA
+        /* A frame that overran its fields starts the next tick at once
+         * instead of idling one more: on the Vita a frame 3 ms over its
+         * 33 ms otherwise shows at 50 ms -- 20 fps, and the game at two
+         * thirds of its speed. */
+        if (remain <= 0)
+            waits = 0;
+#endif
     }
     for (int i = 0; i < waits; ++i)
     {

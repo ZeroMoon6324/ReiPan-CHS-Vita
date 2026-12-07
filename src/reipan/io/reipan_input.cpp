@@ -55,13 +55,24 @@ static const ReiPan_InputButtonBinding
         /*  2 LEFT     */ { { KEY(SDL_SCANCODE_LEFT),   PAD(SDL_GAMEPAD_BUTTON_DPAD_LEFT),       NOSRC, NOSRC } },
         /*  3 RIGHT    */ { { KEY(SDL_SCANCODE_RIGHT),  PAD(SDL_GAMEPAD_BUTTON_DPAD_RIGHT),      NOSRC, NOSRC } },
         /*  4 TRIANGLE */ { { KEY(SDL_SCANCODE_E),      PAD(SDL_GAMEPAD_BUTTON_NORTH),           NOSRC, NOSRC } },
+#ifdef REIPAN_VITA
+        /* The Vita plays the Japanese way: its circle is the game's confirm /
+         * examine / shutter (the PS2 cross of this build), its cross the
+         * game's circle (special ability; cancel, pad_ctrl.c). */
+        /*  5 CROSS    */ { { KEY(SDL_SCANCODE_SPACE),  PAD(SDL_GAMEPAD_BUTTON_EAST),            NOSRC, NOSRC } },
+#else
         /*  5 CROSS    */ { { KEY(SDL_SCANCODE_SPACE),  PAD(SDL_GAMEPAD_BUTTON_SOUTH),           NOSRC, NOSRC } },
+#endif
 #ifdef REIPAN_SLPS_25544_CHS
         /*  6 SQUARE   */ { { KEY(SDL_SCANCODE_LSHIFT), PAD(SDL_GAMEPAD_BUTTON_WEST),            NOSRC, NOSRC } },
 #else
         /*  6 SQUARE   */ { { KEY(SDL_SCANCODE_Q),      PAD(SDL_GAMEPAD_BUTTON_WEST),            NOSRC, NOSRC } },
 #endif
+#ifdef REIPAN_VITA
+        /*  7 CIRCLE   */ { { KEY(SDL_SCANCODE_C),      PAD(SDL_GAMEPAD_BUTTON_SOUTH),           NOSRC, NOSRC } },
+#else
         /*  7 CIRCLE   */ { { KEY(SDL_SCANCODE_C),      PAD(SDL_GAMEPAD_BUTTON_EAST),            NOSRC, NOSRC } },
+#endif
         /*  8 L1       */ { { KEY(SDL_SCANCODE_R),      PAD(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER),   NOSRC, NOSRC } },
         /*  9 L2       */ { { KEY(SDL_SCANCODE_Z),      AXIS(SDL_GAMEPAD_AXIS_LEFT_TRIGGER,  1), NOSRC, NOSRC } },
         /* 10 R1       */ { { KEY(SDL_SCANCODE_F),      PAD(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER),  NOSRC, NOSRC } },
@@ -658,9 +669,19 @@ static bool UsablePrompt(const ReiPan_InputPrompt &prompt)
 
 static ReiPan_InputPrompt PadButtonPrompt(SDL_GamepadButton button)
 {
+#ifdef REIPAN_VITA
+    // SDL calls the Vita's own pad a standard (Xbox-labelled) controller.
+    const SDL_GamepadButtonLabel label =
+        SDL_GetGamepadButtonLabelForType(SDL_GAMEPAD_TYPE_PS4, button);
+    if (button == SDL_GAMEPAD_BUTTON_START)
+        return {REIPAN_PROMPT_TEXT, "START", REIPAN_PROMPT_KEYCAP};
+    if (button == SDL_GAMEPAD_BUTTON_BACK)
+        return {REIPAN_PROMPT_TEXT, "SELECT", REIPAN_PROMPT_KEYCAP};
+#else
     const SDL_GamepadButtonLabel label = s_gamepad != nullptr ?
         SDL_GetGamepadButtonLabel(s_gamepad, button) :
         SDL_GetGamepadButtonLabelForType(SDL_GAMEPAD_TYPE_PS5, button);
+#endif
     switch (label)
     {
     case SDL_GAMEPAD_BUTTON_LABEL_A: return {REIPAN_PROMPT_TEXT, "A", REIPAN_PROMPT_FACE};
@@ -714,6 +735,9 @@ int ReiPan_InputUsesGamepadPrompts(void)
 
 int ReiPan_InputGamepadUsesPlayStationPrompts(void)
 {
+#ifdef REIPAN_VITA
+    return 1;
+#endif
     if (s_gamepad == nullptr)
         return 1;
     const SDL_GamepadButtonLabel face = SDL_GetGamepadButtonLabel(s_gamepad, SDL_GAMEPAD_BUTTON_SOUTH);

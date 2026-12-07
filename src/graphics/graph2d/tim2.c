@@ -10,6 +10,13 @@
 #include "reipan/gs/reipan_gs_c.h"          // PC: ReiPan_GsUpload
 #include "sdk/libgraph.h"                   // SCE_GS_*, sceGsSetDefLoadImage
 
+#if defined(__vita__)
+#ifdef __cplusplus
+extern "C"
+#endif
+void ReiPan_VitaStableUpload(int on);   // vita_rft.cpp: the texel cache
+#endif
+
 // TEX0 fields (GS manual bit positions).
 #define TIM2_TEX0_TBP0(t)   ((u_int)(t) & 0x3fff)                   // bits 0..13
 #define TIM2_TEX0_TBW(t)    ((u_int)((t) >> 14) & 0x3f)             // bits 14..19
@@ -32,7 +39,15 @@ static void Tim2HostUpload(int dbp, int dbw, int dpsm, int w, int h, const void 
         return;
 
     sceGsSetDefLoadImage(&li, (short)dbp, (short)dbw, (short)dpsm, 0, 0, (short)w, (short)h);
+#if defined(__vita__)
+    /* A TIM2 in loaded memory: the texel cache may keep its bytes (CLUTs,
+     * the mono ones included, are too small to go there). */
+    ReiPan_VitaStableUpload(1);
+#endif
     ReiPan_GsUpload(&li, (unsigned char *)src);
+#if defined(__vita__)
+    ReiPan_VitaStableUpload(0);
+#endif
 }
 
 // ──────────────────────────────────────────────────────────────────────

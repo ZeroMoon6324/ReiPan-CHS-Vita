@@ -1029,6 +1029,16 @@ void LocalCopyLtoBAdrs(int type, uintptr_t ee_adrs, int v_adrs)
     FlushCache(0);
 
     dst = (u_char *)ReiPan_GetHostPointer(ee_adrs);
+#if defined(REIPAN_VITA)
+    /* Vita: a store into an effect stash is carried by a capture slot (below)
+     * and the bytes are never sent back to the GS (LocalCopyBtoLAdrs skips
+     * stashes), so reading emulated GS memory for them -- 280 KB deswizzled
+     * every in-game frame by EffectOthBufCopy, ~10 ms -- is skipped. */
+    if (G2D_IS_EE_STASH(ee_adrs))
+    {
+    }
+    else
+#endif
     if (type == 1 || type == 3)
     {
         sceGsExecStoreImage(&gs_simage[0], (u_long128 *)dst);

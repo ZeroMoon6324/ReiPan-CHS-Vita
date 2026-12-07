@@ -225,8 +225,12 @@ Bytes EmptySlot(size_t size)
 }
 bool Validate(const Bytes &d, std::string &error)
 {
-    if (sizeof(void *) != 8)
-        return Fail(error, "Save conversion currently requires a 64-bit build.");
+    /* A 32-bit host (the Vita) lays the saved structures out as the EE did --
+     * same sizes, same offsets -- so its native slot is the PS2 slot and the
+     * conversion is a copy.  Any other host must be 64-bit, which the spans
+     * above describe. */
+    if (sizeof(void *) == 4 ? NativeSize() != Ps2Size : sizeof(void *) != 8)
+        return Fail(error, "Save conversion does not know this build's layout.");
     if (d.size() != Ps2Size && d.size() != NativeSize())
         return Fail(error, "Unknown gameplay save size/version.");
     if (!Checksum(d) || Empty(d))

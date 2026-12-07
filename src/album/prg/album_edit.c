@@ -857,7 +857,7 @@ int one_Album_Main(void)
                 return 1;
             }
         }
-        else if (CheckPadTrgPlaySe(0x0020, -1, 0))                  // circle
+        else if (CheckPadTrgPlaySe(ALBUM_PAD_ERASE, -1, 0))         // circle (Vita: triangle)
         {
             r = AlbumEditEraseReq();
             if (r != 0)

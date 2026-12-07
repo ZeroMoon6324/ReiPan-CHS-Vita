@@ -1,5 +1,7 @@
 # ReiPan 简体中文版
 
+> **这是 `vita` 分支：PS Vita 非官方移植。** 说明、按键、安装和编译方法见 [vita/README.md](vita/README.md)，VPK 在 Releases 页面下载。以下是上游项目原有的说明。
+
 <p align="center">
   <a href="https://github.com/Mikompilation/ReiPan">
     <img src="https://img.shields.io/badge/Mikompilation-ReiPan-7C3AED?style=flat-square&amp;logo=github&amp;logoColor=white&amp;labelColor=18181B" alt="Mikompilation / ReiPan 上游仓库" height="32">

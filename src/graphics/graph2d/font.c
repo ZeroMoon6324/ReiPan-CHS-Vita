@@ -9,6 +9,7 @@
 #include "graphics/graph2d/font.h"
 
 #include "graphics/graph2d/tim2.h"      // PK4SendVram
+#include "reipan/gs/reipan_gs_c.h"      // PC: ReiPan_GsCachedSendBegin / End
 #include "reipan/reipan_memory.h"       // PC: ReiPan_GetHostPointer
 #include "system/eeiop/cd_file_dat.h"   // FONT_TEX_PK4, FONT_EX_TEX_PK4
 #include "system/os/eecdvd.h"           // LoadReq
@@ -25,7 +26,16 @@ void FontTexLoadReq(void)
 // FF3 0x001c7c68.
 void FontTexSendVram(void)
 {
-    PK4SendVram(ReiPan_GetHostPointer(FONT_TEX_ADRS), 0, -1, -1);
+    /* PC: the game sends the whole font pack every frame (all ten pages in
+     * the Chinese build) only to put it back where other textures may have
+     * been; when none were, skip it -- comparing its bytes alone took ~9 ms a
+     * frame on the Vita.  A full send every 30 calls picks up a reloaded pack. */
+    static unsigned calls = 0;
+    void *pk4 = ReiPan_GetHostPointer(FONT_TEX_ADRS);
+    if (ReiPan_GsCachedSendBegin(0, pk4, (++calls % 30u) == 0))
+        return;
+    PK4SendVram(pk4, 0, -1, -1);
+    ReiPan_GsCachedSendEnd(0);
 }
 
 #ifdef REIPAN_SLPS_25544_CHS

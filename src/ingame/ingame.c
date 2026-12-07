@@ -787,17 +787,67 @@ void IngameAfter(void)
 // MapDrawRooms and MapPutDraw calls are in IngameDrawRoomMorphCb.
 // callcheck: MapDrawRooms, MapPutDraw, gra3dSetGsRegisterDefault (IngameDrawRoomMorphCb's, see above)
 
+#if defined(REIPAN_VITA)
+/* Where an in-game frame goes, step by step (logged with perf: as "ingame:"). */
+#include <stdio.h>
+extern "C" unsigned long long ReiPan_VitaNowNs(void);
+enum
+{
+    IG_ACT, IG_EVT, IG_MAP, IG_PLYR, IG_ENE, IG_CAM, IG_SE, IG_PHOTO, IG_MISC, IG_REST,
+    IG_FOG, IG_SKY, IG_MORPH, IG_ROOMS, IG_PUT, IG_CHARS, IG_SNAP, IG_EFF, IG_UI3, IG_2D,
+    IG_OTHCPY, IG_FONT, IG_E_INIT, IG_E_IG, IG_E_C0, IG_E_C1, IG_E_BRI, IG_E_C2, IG_E_BURN,
+    IG_NUM
+};
+static const char *const ig_name[IG_NUM] = {
+    "act", "evt", "map", "plyr", "ene", "cam", "se", "photo", "misc", "rest",
+    "fog", "sky", "morph", "rooms", "put", "chars", "snap", "eff", "ui3", "2d", "othcpy",
+    "font", "e.init", "e.ig", "e.c0", "e.c1", "e.bri", "e.c2", "e.burn"};
+static unsigned long long ig_ns[IG_NUM];
+static unsigned long long ig_last;
+#define IG_BEGIN() (ig_last = ReiPan_VitaNowNs())
+#define IG_MARK(k) do { unsigned long long n_ = ReiPan_VitaNowNs(); ig_ns[k] += n_ - ig_last; ig_last = n_; } while (0)
+
+/* For the steps inside EffectDrawMain (effect.c), numbered from IG_E_INIT. */
+extern "C" void ReiPan_IngameMarkEffect(int step)
+{
+    IG_MARK(IG_E_INIT + step);
+}
+
+extern "C" int ReiPan_IngameSplitLog(char *buf, int size, unsigned frames)
+{
+    const double f = frames > 0 ? (double)frames : 1.0;
+    int len = snprintf(buf, (size_t)size, "ingame:");
+    for (int k = 0; k < IG_NUM && len < size - 24; k++)
+    {
+        if (k == IG_FOG)
+            len += snprintf(buf + len, (size_t)(size - len), " | draw:");
+        if (k == IG_FONT)
+            len += snprintf(buf + len, (size_t)(size - len), " | in:");
+        len += snprintf(buf + len, (size_t)(size - len), " %s %.1f", ig_name[k],
+                        (double)ig_ns[k] / 1e6 / f);
+        ig_ns[k] = 0;
+    }
+    return len;
+}
+#else
+#define IG_BEGIN()
+#define IG_MARK(k)
+#endif
+
 int IngameMain(u_int skip)
 {
     int pause;
 
+    IG_BEGIN();
     model_collision_set.ClearHit();
 
     if (AllPlyrIsReady() && IsLockTblOn(4) == 0 && (skip & 0x10) == 0)
         PlyrCheckAction(PlyrGetJointRotY(3), ingame_wrk.plyr_wrk->pos, ingame_wrk.plyr_wrk->floor);
+    IG_MARK(IG_ACT);
 
     if ((skip & 0x02) == 0)
         EventMain();
+    IG_MARK(IG_EVT);
 
     LayoutAnimMain();
 
@@ -805,18 +855,22 @@ int IngameMain(u_int skip)
         PlyrCheckActionPhaseReq(PlyrGetJointRotY(3), ingame_wrk.plyr_wrk->pos, ingame_wrk.plyr_wrk->floor);
 
     MapFrameUpdate();
+    IG_MARK(IG_MAP);
 
     if (AllPlyrIsReady() && (skip & 0x01) == 0)
         PlayerMain();
+    IG_MARK(IG_PLYR);
 
     if ((skip & 0x04) == 0)
         EnemyMain();
+    IG_MARK(IG_ENE);
 
     if ((skip & 0x80) == 0)
     {
         PlyrCameraMain();
         CatCtrlMain();
     }
+    IG_MARK(IG_CAM);
 
     if (ingame_wrk.b03 == 1)
         GetEneSpeObjTbl()->Main();
@@ -825,11 +879,13 @@ int IngameMain(u_int skip)
 
     if (title_start_flg.mode == 2 && (skip & 0x01) == 0)
         GetFinderModeWrk()->Main();
+    IG_MARK(IG_SE);
 
     PhotoObjMain();
 
     if (CameraMain() != 1)
         IngameSndListenerSet(0);
+    IG_MARK(IG_PHOTO);
 
     if ((skip & 0x08) == 0)
         GetPhotoModeWrk()->Main();
@@ -837,6 +893,7 @@ int IngameMain(u_int skip)
     GetCandleControl()->Main();
     RadioMain();
     map_bgmMain();
+    IG_MARK(IG_MISC);
 
     if (IsMenuEnable() && CheckPadTrgPlaySe(pad_key[PAD_KEY_MENU], -1, 0))
         GPhaseCtrlRequest(0x25, 0);
@@ -865,6 +922,7 @@ int IngameMain(u_int skip)
 
     if ((skip & 0x20) == 0)
         MemoNoticeMenuCheck();
+    IG_MARK(IG_REST);
 
     return GetGPhaseCtrl()->next != -1;
 }
@@ -979,27 +1037,37 @@ void IngameDrawSub(u_int skip)
     skip |= PlyrGetDrawSkipFlags();
     ingame_draw_flags = skip;
 
+    IG_BEGIN();
     MapLoadCheckLoadNow();
     IngameSetDrawEnable();
     MapPutDrawFlagClear();
     MapFogProc(GetPlyrAreaNo(), ingame_wrk.plyr_wrk->floor);
+    IG_MARK(IG_FOG);
 
     if ((skip & 0x20) == 0)
         EffSoraDraw();
+    IG_MARK(IG_SKY);
 
     IngameDrawRoomMorph();
+    IG_MARK(IG_MORPH);
 
     if ((skip & 0x04) == 0)
         MapDrawAll();
+    IG_MARK(IG_ROOMS);
 
     CineDraw();
     MapPutDraw(skip);
+    IG_MARK(IG_PUT);
     MapDrawChars(skip);
+    IG_MARK(IG_CHARS);
     FontTexSendVram();
+    IG_MARK(IG_FONT);
     MapSnapUpdate(ingame_wrk.plyr_wrk->pos);
+    IG_MARK(IG_SNAP);
 
     if ((skip & 0x10) == 0)
         EffectDrawMain(skip & 0x2000);
+    IG_MARK(IG_EFF);
 
     if ((skip & 0x40) == 0)
         GetCandleControl()->Draw();
@@ -1009,6 +1077,7 @@ void IngameDrawSub(u_int skip)
 
     if (title_start_flg.mode == 2)
         GetFinderModeWrk()->Draw();
+    IG_MARK(IG_UI3);
 
     if ((skip & 0x100) == 0)
         FadeMain();
@@ -1026,9 +1095,11 @@ void IngameDrawSub(u_int skip)
         MemoNoticeMain();
         MemoNoticeDraw();
     }
+    IG_MARK(IG_2D);
 
     if ((skip & 0x10) == 0)
         EffectOthBufCopy();
+    IG_MARK(IG_OTHCPY);
 
     draw_en_371348 = 1;
     draw_en_371300 = 1;

@@ -415,6 +415,40 @@ void DrawPhotoFromWorkAreaAddr(uintptr_t addr, int pri, int ftype, int x, int y,
 // outside the picture by the depth the quad wrote.
 // FF3 0x0022b888
 
+#if defined(REIPAN_VITA)
+// PC (Vita): the Vita renderer has no 2D depth.  The darkened frame and the
+// grey wash test GEQUAL against the black quad's depth, which keeps them off
+// the picture; drawn here band by band around the picture under the scissor
+// instead, which leaves the same pixels alone.  One of ds / dq.
+static void PhmVitaDrawAroundPicture(int x, int y, DISP_SPRT *ds, DISP_SQAR *dq)
+{
+    const u_long saved = *GetGsRegCached(SCE_GS_SCISSOR_1);
+    const int    x1    = x + PHOTO_W;
+    const int    y1    = y + PHOTO_H * 2;
+    const int    band[4][4] =
+    {
+        {  0,   639,  0, y - 1  },      // above
+        {  0,   639, y1, 447    },      // below
+        {  0, x - 1,  y, y1 - 1 },      // left
+        { x1,   639,  y, y1 - 1 },      // right
+    };
+    int i;
+
+    for (i = 0; i < 4; i++)
+    {
+        if (band[i][1] < band[i][0] || band[i][3] < band[i][2])
+            continue;
+        SetGsRegCached(SCE_GS_SET_SCISSOR(band[i][0], band[i][1], band[i][2], band[i][3]),
+                       SCE_GS_SCISSOR_1, 1);
+        if (ds != nullptr)
+            DispSprD(ds);
+        else
+            DispSqrD(dq);
+    }
+    SetGsRegCached(saved, SCE_GS_SCISSOR_1, 1);
+}
+#endif
+
 void DispPhotoFrame1(float x, float y, int fl, int iPercent)
 {
     static int    cnt;                  // sdata gp-0x1bf0: reset, never read
@@ -532,7 +566,11 @@ void DispPhotoFrame1(float x, float y, int fl, int iPercent)
     ds.x      = -0.5f;
     ds.r      = 0x40;
     ds.g      = 0x40;
+#if defined(REIPAN_VITA)
+    PhmVitaDrawAroundPicture((int)x, (int)y, &ds, nullptr);
+#else
     DispSprD(&ds);
+#endif
 
     CopySqrDToSqr(&dq, &photo_screen_sqr);
     dq.zbuf   = 0xa000118;
@@ -547,7 +585,11 @@ void DispPhotoFrame1(float x, float y, int fl, int iPercent)
         dq.b[i] = 0x30;
     }
     dq.alpha = 200;
+#if defined(REIPAN_VITA)
+    PhmVitaDrawAroundPicture((int)x, (int)y, nullptr, &dq);
+#else
     DispSqrD(&dq);
+#endif
 }
 
 // The hint sprite: 384 / w by 256 / h (whole division, as the ROM), centred

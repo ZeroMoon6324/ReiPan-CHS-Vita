@@ -134,6 +134,23 @@ sceVu0FMATRIX s_matScreenRectLocalWorld;
 // (the VU1 reads them from the packet; the host renderer needs the pointer).
 static float (*s_pPostVUVNVerts)[2][4];
 
+#if defined(REIPAN_VITA)
+// PC (Vita): skinning (10) and SGD texture sends (15), logged as chrcpu:.
+extern "C" unsigned long long ReiPan_VitaNowNs(void);
+extern "C" unsigned long long g_rp_mesh_ns[24];
+extern "C" unsigned int g_rp_mesh_n[24];
+struct SgdTimer
+{
+    int i;
+    unsigned long long t;
+    explicit SgdTimer(int index) : i(index), t(ReiPan_VitaNowNs()) {}
+    ~SgdTimer() { g_rp_mesh_ns[i] += ReiPan_VitaNowNs() - t; g_rp_mesh_n[i]++; }
+};
+#define SGD_TIMER(i) SgdTimer sgd_timer_(i)
+#else
+#define SGD_TIMER(i)
+#endif
+
 template <int NUM> static void _SelectLightByType(int type, float (*avBB)[4]);
 static void _CalcWeightedVertexBuffer(float *dp, const float *v, float (*mat0)[4], float (*mat1)[4]);
 static void _CalcWeightedNormalBuffer(float *dp, const float *v, float (*mat0)[4], float (*mat1)[4]);
@@ -277,6 +294,7 @@ static void _BlendVectorWeighted(float (*pDest)[4], const float *pVertex, const 
 // FF3 0x001e0428; from MioPan gra3dSGD.c.
 static void SetVUVNDataPost(SGDPROCUNITHEADER *pPUHead)
 {
+    SGD_TIMER(10);
     SGDVUVNDESC    &rVUVNDesc = pPUHead->VUVNDesc;
     _VECTORADDRESS *raVA      = (_VECTORADDRESS *)&pPUHead[3];
     float         (*ravDest)[2][4] = (float (*)[2][4])g3dDmaOpenPacket();
@@ -561,6 +579,7 @@ static void SetMaterialDataVU(SGDPROCUNITHEADER *pPUHead)
 // FF3 0x001e0ce0; from MioPan gra3dSGD.c.
 static void GsImageProcess(SGDPROCUNITHEADER *pPUHead)
 {
+    SGD_TIMER(15);
     ReiPan_Graph3dUploadGsImage(pPUHead);                   // PC
     g3dDmaAddPacket(&pPUHead[1], pPUHead->GSImageDesc.iQWordSize);
 }
@@ -778,6 +797,7 @@ static void _CalcWeightedVectorBuffer(_ONELIST *aList, int iNumList, float (*pvD
 // FF3 0x001e13d0; from MioPan gra3dSGD.c.
 static void CalcVertexBuffer(SGDPROCUNITHEADER *pPUHead)
 {
+    SGD_TIMER(10);
     PHEAD       *pVI = _GetLPHEAD();
     _VERTEXLIST *pVL;
     _VERTEXLIST *pNL;

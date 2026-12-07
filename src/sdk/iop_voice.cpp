@@ -48,6 +48,7 @@
 #include "libsd.h"
 #include "iop_reverb.h"
 
+#include <SDL3/SDL_atomic.h>
 #include <SDL3/SDL_audio.h>
 #include <SDL3/SDL_init.h>
 #include <SDL3/SDL_mutex.h>
@@ -57,6 +58,9 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#if defined(__vita__)
+extern "C" void ReiPan_VitaBackgroundThread(const char *what);  // vita_boot.cpp: off core 0
+#endif
 
 /* ReiPan's scetypes.h has no signed short/int aliases (the ROM never needed
  * them).  The decode and envelope maths below is ported verbatim from MikuPan,
@@ -778,9 +782,30 @@ static void MixBlock(void)
     SDL_PutAudioStreamData(out_stream, out_block, (int)sizeof(out_block));
 }
 
+#if defined(__vita__)
+static SDL_AtomicInt audio_thread_moved;
+
+static void SDLCALL AudioThreadOffCore0(void *userdata, const SDL_AudioSpec *spec,
+                                        float *buffer, int buflen)
+{
+    (void)userdata;
+    (void)spec;
+    (void)buffer;
+    (void)buflen;
+    if (SDL_GetAtomicInt(&audio_thread_moved) == 0)
+    {
+        ReiPan_VitaBackgroundThread("sdl-audio");
+        SDL_SetAtomicInt(&audio_thread_moved, 1);
+    }
+}
+#endif
+
 static int SDLCALL VoiceThreadMain(void *arg)
 {
     (void)arg;
+#if defined(__vita__)
+    ReiPan_VitaBackgroundThread("iop_voice");
+#endif
 
     /* This is an audio thread: if it loses the CPU for longer than the device
      * has PCM queued, playback underruns and the listener hears it.  ReiPan's
@@ -790,6 +815,13 @@ static int SDLCALL VoiceThreadMain(void *arg)
 
     while (!voice_quit)
     {
+#if defined(__vita__)
+        if (SDL_GetAtomicInt(&audio_thread_moved) == 1 && audio_dev != 0)
+        {
+            SDL_SetAudioPostmixCallback(audio_dev, NULL, NULL);
+            SDL_SetAtomicInt(&audio_thread_moved, 2);
+        }
+#endif
         LockVoices();
         {
             /* One query per pass, not one per voice per block: SDL takes the
@@ -930,6 +962,13 @@ void ReiPan_VoiceInit(void)
         voice_ready = 1;
         return;
     }
+
+#if defined(__vita__)
+    /* SDL's own device thread is not ours to create: it moves itself off
+     * core 0 the first time it mixes, and VoiceThreadMain() then removes the
+     * callback again. */
+    SDL_SetAudioPostmixCallback(audio_dev, AudioThreadOffCore0, NULL);
+#endif
 
     out_stream = SDL_CreateAudioStream(&spec, &spec);
     if (out_stream == NULL || !SDL_BindAudioStream(audio_dev, out_stream))

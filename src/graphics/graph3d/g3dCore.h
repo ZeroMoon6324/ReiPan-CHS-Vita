@@ -259,6 +259,9 @@ class CTexture;                         // graphics/graph3d/g3dTexture.h
 struct G3DRESOURCE                      /* 0x10 here, EE 0xc */
 {
     /* 0x0 */ CTexture *apTexture[1];
+#if UINTPTR_MAX == 0xffffffffu
+    /* 0x4 */ u_int     _apTexture_pad; // 32-bit host: keep the 64-bit host layout
+#endif
     /* 0x8 */ u_int     pVertexBuffer;  // EE IG3DVertexBuffer *, FF2, unverified
     /* 0xc */ u_int     pIndexBuffer;   // EE IG3DIndexBuffer *, FF2, unverified
 };

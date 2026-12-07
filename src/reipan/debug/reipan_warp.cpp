@@ -89,7 +89,9 @@
 #include "system/mc/prg/mc_cmn.h"               // Calc / SetMemoryCardDataCheckSum
 #include "system/os/eecdvd.h"                   // IsLoadEndAll
 
+#ifndef __vita__
 #include <imgui.h>
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -1364,6 +1366,7 @@ void Command(std::function<void()> fn)
     g_commands.push_back(std::move(fn));
 }
 
+#ifndef __vita__  // the ImGui window: not on the Vita
 void DrawGameLine()
 {
     const GPHASE_NODE *leaf = Leaf();
@@ -1386,6 +1389,8 @@ void DrawGameLine()
         }
     }
 }
+
+#endif
 
 // Where each chapter starts (EVENT_OBJ, decoded 2026-10-19): the chapter
 // events under event 88 open on EV_NOW_CHAPTER (ingame_wrk.b01), and each
@@ -1430,6 +1435,7 @@ WarpParams ChapterParams(int chapter)
     return p;
 }
 
+#ifndef __vita__
 void DrawAreaCombo(const char *label, int *area, int *world)
 {
     std::string current = AreaName(*area);
@@ -1840,6 +1846,7 @@ void DrawCat()
     ImGui::EndDisabled();
 }
 
+#endif
 } // namespace
 
 // ──────────────────────────────────────────────────────────────────────
@@ -2105,6 +2112,10 @@ void ReiPan_WarpFrame(void)
 
 void ReiPan_WarpDrawWindow(bool *open)
 {
+#ifdef __vita__
+    (void)open;
+    return;
+#else
     if (open == nullptr || !*open)
     {
         return;
@@ -2130,6 +2141,7 @@ void ReiPan_WarpDrawWindow(bool *open)
     DrawGameClear();
     DrawCat();
     ImGui::End();
+#endif
 }
 
 // ──────────────────────────────────────────────────────────────────────

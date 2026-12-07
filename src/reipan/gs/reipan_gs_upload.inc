@@ -30,8 +30,40 @@
 #if defined(__x86_64__) || defined(_M_X64)
 #include <immintrin.h>
 #define REIPAN_GS_PAUSE() _mm_pause()
+#elif defined(__arm__)
+#define REIPAN_GS_PAUSE() __asm__ volatile("yield")
 #else
 #define REIPAN_GS_PAUSE() ((void)0)
+#endif
+
+#if defined(__vita__)
+/* vitasdk's pthread layer (which std::mutex / std::condition_variable sit on)
+ * only works on threads pthread_create() made; the pool's workers come from
+ * SDL_CreateThread() and its first wait crashed.  SDL's own primitives are
+ * sceKernel objects and work on any thread. */
+#include <SDL3/SDL_mutex.h>
+struct GsPoolMutex
+{
+    SDL_Mutex *m = SDL_CreateMutex();
+    void lock() { SDL_LockMutex(m); }
+    void unlock() { SDL_UnlockMutex(m); }
+};
+struct GsPoolCondition
+{
+    SDL_Condition *c = SDL_CreateCondition();
+    template <typename Pred>
+    void wait(std::unique_lock<GsPoolMutex> &guard, Pred pred)
+    {
+        while (!pred())
+        {
+            SDL_WaitCondition(c, guard.mutex()->m);
+        }
+    }
+    void notify_all() { SDL_BroadcastCondition(c); }
+};
+#else
+using GsPoolMutex = std::mutex;
+using GsPoolCondition = std::condition_variable;
 #endif
 
 namespace
@@ -237,8 +269,8 @@ struct GsUploadPool
     std::atomic<int> next_band{0};
     std::atomic<int> bands_done{0};
     std::atomic<int> sleepers{0};
-    std::mutex lock;
-    std::condition_variable wake;
+    GsPoolMutex lock;
+    GsPoolCondition wake;
     GsUploadJob job{};
     int band_count = 0;
     int band_y0 = 0;
@@ -293,7 +325,7 @@ int GsUploadWorker(void *)
                 REIPAN_GS_PAUSE();
                 continue;
             }
-            std::unique_lock<std::mutex> guard(p.lock);
+            std::unique_lock<GsPoolMutex> guard(p.lock);
             p.sleepers.fetch_add(1);
             p.wake.wait(guard, [&] { return p.generation.load() != seen; });
             p.sleepers.fetch_sub(1);
@@ -404,7 +436,7 @@ void GsRunUpload(const GsUploadJob &job)
     p.generation.fetch_add(1);
     if (p.sleepers.load() > 0)
     {
-        std::lock_guard<std::mutex> guard(p.lock);
+        std::lock_guard<GsPoolMutex> guard(p.lock);
         p.wake.notify_all();
     }
 

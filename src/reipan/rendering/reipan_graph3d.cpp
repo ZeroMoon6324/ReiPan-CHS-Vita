@@ -38,6 +38,70 @@
 #include <cstdlib>
 #include <unordered_map>
 #include <vector>
+#if defined(__vita__) && defined(__ARM_NEON)
+#include <arm_neon.h>
+#endif
+
+#ifdef __vita__
+/* Where the Vita's mesh time goes, logged with perf:. */
+extern "C" unsigned long long ReiPan_VitaNowNs(void);
+extern "C" unsigned int ReiPan_VitaDebugBits(void);
+extern "C" unsigned long long g_rp_mesh_ns[24];
+extern "C" unsigned int g_rp_mesh_n[24];
+unsigned long long g_rp_mesh_ns[24];
+unsigned int g_rp_mesh_n[24];
+/* Resident runtime meshes: hits, builds, volatile streams, other streams. */
+extern "C" unsigned int g_rp_rt_stats[4];
+unsigned int g_rp_rt_stats[4];
+/* vita_draw3d.cpp: one indexed draw of unique vertices, for units that change
+ * every frame.  Non-zero when handled. */
+extern "C" void ReiPan_VitaColourHint(const void *key, unsigned long long version);
+extern "C" void ReiPan_VitaStableUpload(int on);
+extern "C" void ReiPan_VitaTexelCacheForget(void);
+extern "C" int ReiPan_VitaDrawIndexedMesh(const ReiPanResidentVertex *vertices,
+                                          unsigned int vertex_count,
+                                          const unsigned short *indices,
+                                          unsigned int index_count,
+                                          const float *rgba,
+                                          const sceGsTex0 *tex0,
+                                          const float *local_world,
+                                          const ReiPanLightState *fragment_lights,
+                                          const void *texture);
+/* The same draw with its vertices written in place: Begin returns the draw's
+ * vertex array (null when there is nothing to fill: *handled then says
+ * whether it was dealt with), End(1) sends it, End(0) drops it.  Nothing else
+ * may draw in between.  The layout is vita_draw3d_rt.h's VitaV3. */
+struct ReiPanVitaV3
+{
+    float pos[4];
+    float uv[2];
+    float col[4];
+    float nrm[3];
+};
+extern "C" void *ReiPan_VitaBeginIndexedMesh(unsigned int vertex_count,
+                                             const unsigned short *indices,
+                                             unsigned int index_count,
+                                             const sceGsTex0 *tex0,
+                                             const float *local_world,
+                                             const ReiPanLightState *fragment_lights,
+                                             const void *texture,
+                                             int *handled);
+extern "C" void ReiPan_VitaEndIndexedMesh(int commit);
+struct RpScope
+{
+    int i;
+    unsigned long long t;
+    explicit RpScope(int index) : i(index), t(ReiPan_VitaNowNs()) {}
+    ~RpScope() { g_rp_mesh_ns[i] += ReiPan_VitaNowNs() - t; g_rp_mesh_n[i]++; }
+};
+#define RP_SCOPE(var, i) RpScope var(i)
+#define RP_T0(var) const unsigned long long var = ReiPan_VitaNowNs()
+#define RP_ACC(i, var) (g_rp_mesh_ns[i] += ReiPan_VitaNowNs() - (var), g_rp_mesh_n[i]++)
+#else
+#define RP_SCOPE(var, i)
+#define RP_T0(var)
+#define RP_ACC(i, var)
+#endif
 
 /* Index of the block chain currently being drawn, set by the walker's
  * dispatch loop (MioPan; not set by ReiPan's gra3dSGD.c yet).  Used to colour
@@ -110,6 +174,35 @@ void FixColors(VECTOR3 *colors, int num)
         }
     }
 }
+
+#ifdef __vita__
+/* memcmp(a, b, n) == 0 at memory speed (newlib's is byte-slow on the Vita). */
+bool RpBytesEqual(const void *pa, const void *pb, size_t n)
+{
+    const unsigned char *a = static_cast<const unsigned char *>(pa);
+    const unsigned char *b = static_cast<const unsigned char *>(pb);
+    size_t i = 0;
+#if defined(__ARM_NEON)
+    for (; i + 64 <= n; i += 64)
+    {
+        __builtin_prefetch(a + i + 512);
+        __builtin_prefetch(a + i + 544);
+        __builtin_prefetch(b + i + 512);
+        __builtin_prefetch(b + i + 544);
+        const uint8x16_t d0 = veorq_u8(vld1q_u8(a + i), vld1q_u8(b + i));
+        const uint8x16_t d1 = veorq_u8(vld1q_u8(a + i + 16), vld1q_u8(b + i + 16));
+        const uint8x16_t d2 = veorq_u8(vld1q_u8(a + i + 32), vld1q_u8(b + i + 32));
+        const uint8x16_t d3 = veorq_u8(vld1q_u8(a + i + 48), vld1q_u8(b + i + 48));
+        const uint8x16_t d = vorrq_u8(vorrq_u8(d0, d1), vorrq_u8(d2, d3));
+        const uint32x2_t r = vpmax_u32(vget_low_u32(vreinterpretq_u32_u8(d)),
+                                       vget_high_u32(vreinterpretq_u32_u8(d)));
+        if ((vget_lane_u32(r, 0) | vget_lane_u32(r, 1)) != 0)
+            return false;
+    }
+#endif
+    return std::memcmp(a + i, b + i, n - i) == 0;
+}
+#endif
 
 u_int *HostNextUnpackAddr(u_int *prim)
 {
@@ -906,6 +999,7 @@ int BuildFragmentLightState(ReiPanLightState *state,
     ExpandVu1Snapshot(state, vu);
     state->config[2] = terms;
 
+#ifndef __vita__
     /* Widen whichever positional types the shader is about to evaluate, past
      * the three lanes _SelectLightByType() left in the snapshot.  Anything the
      * CPU still owns keeps the engine's own three, because the CPU pass reads
@@ -982,6 +1076,13 @@ int BuildFragmentLightState(ReiPanLightState *state,
             }
         }
     }
+
+#else
+    /* The Vita runs these kernels per vertex, standing in for the VU1
+     * itself, so it keeps the three lanes _SelectLightByType() chose per
+     * bounding box: exactly what the CPU vertex path lights with. */
+    (void)local_world;
+#endif
 
     return terms;
 }
@@ -1196,10 +1297,21 @@ void BuildPresetVertexColors(RUNTIME_VERTEX_COLORS &colors,
         return;
     }
 
+    /* REIPAN_LIGHTING_FRAGMENT_ALL with a directional block: only the seed is
+     * handed over (see below), so the baked pass would be overwritten. */
+    const bool seed_only =
+        !g_dbg_nolighting && local_world != nullptr && vuvn_data != nullptr &&
+        vuvn_desc != nullptr && fragment_lights != nullptr &&
+        (fragment_lights->config[2] & REIPAN_VU1_TERM_DIRECTIONAL) != 0;
+
     /* The baked colour is three components; alpha stays at the resize default
      * until the lighting pass below reads the material's own out of the VU1
      * material packet. */
     colors.resize((size_t)vertex_count * 4, 1.0f);
+    if (seed_only)
+    {
+        goto seed;
+    }
 
     for (int i = 0; i < vertex_count; i++)
     {
@@ -1225,8 +1337,8 @@ void BuildPresetVertexColors(RUNTIME_VERTEX_COLORS &colors,
      * note in gra3dCalcVu1VertexColor), so moving it into the shader would
      * change what it means.  And alpha is not lit at all: it is DIRCOLDIF[0].w,
      * which the kernel would otherwise have copied straight through. */
-    if (fragment_lights != nullptr &&
-        (fragment_lights->config[2] & REIPAN_VU1_TERM_DIRECTIONAL) != 0)
+seed:
+    if (seed_only)
     {
         const float alpha =
             Ps2AlphaFloat(fragment_lights->directional_diffuse[0][3]);
@@ -2572,6 +2684,9 @@ const void *ResolveResidentTexture(SGDFILEHEADER *owner, const sceGsTex0 &tex0)
  * ======================================================================== */
 struct Tim2Source
 {
+    /* For packs registered with their owners: the pack's leading bytes, so a
+     * different pack loaded at the same address starts over. */
+    uint64_t fingerprint = 0;
     std::vector<SGDFILEHEADER *> owners;
     std::vector<uint64_t> tex0_values;
     ResidentTextureBinding textures[2];
@@ -2873,6 +2988,7 @@ void ReiPan_Graph3dDrawPresetMesh(SGDFILEHEADER *owner,
                                              const float *local_world)
 {
     ReiPanProfileScope profile(REIPAN_PROFILE_MESH_CPU);
+    RP_SCOPE(rp_all, 6);
     SGDVUVNDESC          *vuvn_desc;
     SGDVUVNDATA_PRESET   *vuvn_data;
     SGDVUMESHDATA_PRESET *mesh_data;
@@ -2951,8 +3067,11 @@ void ReiPan_Graph3dDrawPresetMesh(SGDFILEHEADER *owner,
         }
     }
 
+    RP_T0(rp_l);
     fragment_terms = BuildFragmentLightState(&fragment_lights, local_world);
     fragment_lighting = fragment_terms != 0;
+    RP_ACC(0, rp_l);
+    RP_T0(rp_r);
 
     /* The model's resolved texture for this TEX0, when its uploads have
      * stopped; NULL resolves the TEX0 as always.  Resident or streamed, the
@@ -2976,8 +3095,98 @@ void ReiPan_Graph3dDrawPresetMesh(SGDFILEHEADER *owner,
     {
         return;
     }
+    RP_ACC(1, rp_r);
+    RP_T0(rp_c);
     rgba.reserve((size_t)vuvn_desc->sNumVertex * 4);
 
+#ifdef __vita__
+    /* With the shader doing the lighting, a unit's colours are only its
+     * packet's seed colours scaled, plus the material alpha: the same every
+     * frame unless the packet or those two change.  Kept per unit, checked
+     * against the packet's colours as they were before FixColors(). */
+    struct PresetColours
+    {
+        std::vector<float> src;       // the packet's colours, pre-FixColors
+        std::vector<int> counts;      // vertices per strip
+        std::vector<float> rgba;
+        float alpha = 0.0f;
+        bool monotone = false;
+        bool valid = false;
+        int vertices = 0;
+        unsigned long long used = 0;
+        unsigned long long version = 0;   // new with every rebuild
+    };
+    static unsigned long long s_preset_colour_version = 0;
+    static std::unordered_map<const void *, PresetColours> s_preset_colours;
+    static unsigned long long s_preset_colours_swept = 0;
+    PresetColours *pcc = nullptr;
+    bool colour_hit = false;
+    if (!g_dbg_nolighting && !g_dbg_flatcolor && fragment_lighting &&
+        (fragment_lights.config[2] & REIPAN_VU1_TERM_DIRECTIONAL) != 0)
+    {
+        const unsigned long long frame = ReiPan_RendererGetFrameIndex();
+        if (frame >= s_preset_colours_swept + 60)
+        {
+            s_preset_colours_swept = frame;
+            for (auto it = s_preset_colours.begin(); it != s_preset_colours.end();)
+            {
+                if (frame > it->second.used + 300)
+                    it = s_preset_colours.erase(it);
+                else
+                    ++it;
+            }
+        }
+        pcc = &s_preset_colours[mesh];
+        pcc->used = frame;
+        const float alpha = Ps2AlphaFloat(fragment_lights.directional_diffuse[0][3]);
+        const bool monotone = gra3dIsMonotoneDrawEnable() != 0;
+        if (pcc->valid && pcc->alpha == alpha && pcc->monotone == monotone)
+        {
+            /* The same walk as below, comparing instead of building. */
+            _SGDVUMESHCOLORDATA *cd = color_data;
+            int off = 0;
+            size_t strip = 0;
+            bool same = true;
+            for (int i = 0; i < num_mesh; i++)
+            {
+                _SGDVUMESHCOLORDATA *uc =
+                    (_SGDVUMESHCOLORDATA *)HostNextUnpackAddr((u_int *)cd);
+                if (uc == nullptr)
+                    break;
+                const int vc = uc->aucVifUnpack[2];
+                if (vc <= 0 || off < 0 || off + vc > vuvn_desc->sNumVertex ||
+                    off + vc > kMeshBufferVertexLimit)
+                    break;
+                if (strip >= pcc->counts.size() || pcc->counts[strip] != vc ||
+                    !RpBytesEqual(uc->Color(), pcc->src.data() + (size_t)off * 3,
+                                  (size_t)vc * 3 * sizeof(float)))
+                {
+                    same = false;
+                    break;
+                }
+                strip++;
+                off += vc;
+                cd = (_SGDVUMESHCOLORDATA *)&uc->Color()[vc];
+            }
+            if (same && strip == pcc->counts.size() && off == pcc->vertices)
+            {
+                /* Handed to the renderer as they are; copied into rgba only
+                 * if the draw falls back (below). */
+                vertex_offset = off;
+                colour_hit = true;
+            }
+        }
+        if (!colour_hit)
+        {
+            pcc->valid = false;
+            pcc->src.clear();
+            pcc->counts.clear();
+            pcc->alpha = alpha;
+            pcc->monotone = monotone;
+        }
+    }
+    if (!colour_hit)
+#endif
     {
         vertex_offset = 0;
         for (int i = 0; i < num_mesh; i++)
@@ -3000,6 +3209,14 @@ void ReiPan_Graph3dDrawPresetMesh(SGDFILEHEADER *owner,
             }
 
             colors = unpack_color->Color();
+#ifdef __vita__
+            if (pcc != nullptr)
+            {
+                const float *raw = (const float *)colors;
+                pcc->counts.push_back(vertex_count);
+                pcc->src.insert(pcc->src.end(), raw, raw + (size_t)vertex_count * 3);
+            }
+#endif
             FixColors(colors, vertex_count);
 
             BuildPresetVertexColors(lit, vuvn_data, vuvn_desc, mesh_type, i,
@@ -3008,9 +3225,17 @@ void ReiPan_Graph3dDrawPresetMesh(SGDFILEHEADER *owner,
                                     fragment_lighting ? &fragment_lights
                                                       : nullptr);
 
-            for (int j = 0; j < vertex_count; j++)
+            if (!g_dbg_flatcolor && lit.size() >= (size_t)vertex_count * 4)
             {
-                PushPresetColor(rgba, lit.data(), j);
+                rgba.insert(rgba.end(), lit.begin(),
+                            lit.begin() + (size_t)vertex_count * 4);
+            }
+            else
+            {
+                for (int j = 0; j < vertex_count; j++)
+                {
+                    PushPresetColor(rgba, lit.data(), j);
+                }
             }
 
             vertex_offset += vertex_count;
@@ -3018,9 +3243,23 @@ void ReiPan_Graph3dDrawPresetMesh(SGDFILEHEADER *owner,
                 (_SGDVUMESHCOLORDATA *)&unpack_color->Color()[vertex_count];
         }
     }
+#ifdef __vita__
+    if (pcc != nullptr && !colour_hit)
+    {
+        pcc->rgba = rgba;
+        pcc->vertices = vertex_offset;
+        pcc->valid = true;
+        pcc->version = ++s_preset_colour_version;
+    }
+    const std::vector<float> &colours = colour_hit ? pcc->rgba : rgba;
+#else
+    const std::vector<float> &colours = rgba;
+#endif
 
+    RP_ACC(2, rp_c);
     if (have_resident)
     {
+        RP_SCOPE(rp_d, 3);
         /* A unit whose every triangle was non-finite has nothing to draw; the
          * streamed path would have clipped them all too. */
         if (resident.index_count == 0 &&
@@ -3028,17 +3267,30 @@ void ReiPan_Graph3dDrawPresetMesh(SGDFILEHEADER *owner,
         {
             return;
         }
+#ifdef __vita__
+        if (pcc != nullptr)
+        {
+            ReiPan_VitaColourHint(pcc, pcc->version);
+        }
+#endif
         if (vertex_offset > 0 &&
             (unsigned int)vertex_offset == resident.vertex_count &&
-            rgba.size() / 4 == (size_t)vertex_offset &&
+            colours.size() / 4 == (size_t)vertex_offset &&
             ReiPan_RendererDrawResidentMesh(
                 resident_mesh, resident.first_vertex, resident.vertex_count,
-                resident.first_index, resident.index_count, rgba.data(), tex0,
+                resident.first_index, resident.index_count, colours.data(), tex0,
                 local_world, fragment_lighting ? &fragment_lights : nullptr,
                 bound_texture))
         {
             return;
         }
+#ifdef __vita__
+        ReiPan_VitaColourHint(nullptr, 0);
+        if (colour_hit)
+        {
+            rgba.assign(pcc->rgba.begin(), pcc->rgba.end());
+        }
+#endif
         /* The renderer declined, or this frame's colour walk disagrees with
          * what was decoded.  Either way the unit is drawn exactly as it was
          * before resident meshes existed. */
@@ -3050,6 +3302,12 @@ void ReiPan_Graph3dDrawPresetMesh(SGDFILEHEADER *owner,
         }
     }
 
+#ifdef __vita__
+    if (colour_hit && rgba.empty())
+    {
+        rgba.assign(pcc->rgba.begin(), pcc->rgba.end());
+    }
+#endif
     if (vertex_offset <= 0 || rgba.size() / 4 != (size_t)vertex_offset ||
         static_vertex_count != vertex_offset ||
         positions.size() / 3 != (size_t)vertex_offset ||
@@ -3059,11 +3317,672 @@ void ReiPan_Graph3dDrawPresetMesh(SGDFILEHEADER *owner,
         return;
     }
 
+    RP_SCOPE(rp_f, 4);
     DrawIndexedFallback(tex0, positions, normals, uv, rgba, indices,
                         local_world,
                         fragment_lighting ? &fragment_lights : nullptr,
                         bound_texture, mesh);
 }
+
+#ifdef __vita__
+/* ==========================================================================
+ *  Resident runtime meshes (Vita).
+ *
+ *  A runtime unit used to be expanded from strips into triangles and streamed
+ *  on every draw: three vertices a triangle, each clamped and copied, then
+ *  copied again by the GPU driver.  Most of them do not move from one draw to
+ *  the next -- props, and every character part not being skinned this frame.
+ *  So the unit's unique vertices (one per strip vertex, a third of what the
+ *  stream sends) are gathered and compared with what its resident mesh holds.
+ *  When they match, the draw names that mesh and only colour travels.  A unit
+ *  that keeps changing -- skinned, cloth, MIME -- is marked volatile and streams
+ *  as it always has.  The comparison covers everything the mesh holds
+ *  (positions, normals, UVs and the strip layout), so a remapped model or moved
+ *  UVs cannot be drawn stale: no invalidation hook is needed for correctness.
+ * ========================================================================== */
+struct RuntimeResident
+{
+    unsigned int mesh = 0;
+    unsigned int index_count = 0;
+    std::vector<ReiPanResidentVertex> vertices;
+    std::vector<unsigned short> strips;
+    unsigned long long changed_frame = 0;
+    unsigned long long used_frame = 0;
+    unsigned long long volatile_until = 0;
+    unsigned long long volatile_span = 0;
+    int churn = 0;
+    /* s_rt_epoch when every vertex was last found to match: until it moves,
+     * a frame checks one vertex in kRtSampleStride (a different one each
+     * frame) -- see PrepareRuntimeResident(). */
+    unsigned int full_epoch = 0;
+    /* The triangles of its strip layout, for the indexed stream. */
+    std::vector<unsigned short> stream_strips;
+    std::vector<unsigned short> stream_indices;
+};
+
+std::unordered_map<const SGDPROCUNITHEADER *, RuntimeResident> s_runtime_resident;
+std::vector<ReiPanResidentVertex> s_rt_gather;
+std::vector<unsigned short>       s_rt_strips;
+std::vector<unsigned int>         s_rt_indices;
+std::vector<unsigned short>       s_rt_indices16;
+std::vector<float>                s_rt_rgba;
+unsigned long long                s_rt_sweep_frame = 0;
+/* Moves whenever model memory may hold something else (a remap): a unit's
+ * full_epoch then no longer vouches for the vertices not sampled. */
+unsigned int                      s_rt_epoch = 1;
+constexpr unsigned int            kRtSampleStride = 4;
+
+constexpr unsigned long long kRuntimeVolatileFrames = 120;
+constexpr unsigned long long kRuntimeVolatileMax = 960;
+constexpr unsigned long long kRuntimeUnusedFrames = 300;
+
+void ReleaseRuntimeResident(RuntimeResident &r)
+{
+    if (r.mesh != 0)
+    {
+        ReiPan_RendererReleaseResidentMesh(r.mesh);
+        r.mesh = 0;
+    }
+    r.vertices.clear();
+    r.strips.clear();
+    r.index_count = 0;
+    r.full_epoch = 0;
+}
+
+void SweepRuntimeResident(unsigned long long frame)
+{
+    if (frame < s_rt_sweep_frame + 60)
+    {
+        return;
+    }
+    s_rt_sweep_frame = frame;
+    for (auto it = s_runtime_resident.begin(); it != s_runtime_resident.end();)
+    {
+        if (it->second.used_frame + kRuntimeUnusedFrames < frame)
+        {
+            ReleaseRuntimeResident(it->second);
+            it = s_runtime_resident.erase(it);
+        }
+        else
+        {
+            ++it;
+        }
+    }
+}
+
+/* The unit's unique vertices in strip order -- the same records, UVs and
+ * limits AppendRuntime{Indexed,Preloaded}Mesh() read -- its strip lengths, and
+ * the triangles those strips make.  False when the stream would drop or clip
+ * something (a null or non-finite position): the stream then draws it. */
+bool GatherRuntimeVertices(SGDPROCUNITHEADER *vuvn,
+                           SGDPROCUNITHEADER *mesh,
+                           bool preloaded,
+                           const float *post_positions,
+                           const float *post_normals)
+{
+    s_rt_gather.clear();
+    s_rt_strips.clear();
+
+    const int num_mesh = mesh->VUMeshDesc.ucNumMesh;
+    const bool textured = (mesh->VUMeshDesc.ucMeshType & 0x02) != 0;
+    const _VECTORADDRESS *vector_data = (const _VECTORADDRESS *)&vuvn[3];
+    SGDVUVNDATA_PRESET *vuvn_data = (SGDVUVNDATA_PRESET *)&vuvn[1];
+    SGDVUMESHPOINTNUM *point_num = (SGDVUMESHPOINTNUM *)&mesh[4];
+    SGDVUMESHSTREGSET *st_regset = (SGDVUMESHSTREGSET *)&point_num[num_mesh];
+    SGDVUMESHSTDATA *st_data = (SGDVUMESHSTDATA *)&st_regset->auiVifCode[3];
+    int vertex_offset = 0;
+    size_t emitted = 0;
+
+    for (int i = 0; i < num_mesh; i++)
+    {
+        const int vertex_count = (int)point_num[i].uiPointNum;
+        if (vertex_count <= 0)
+        {
+            continue;
+        }
+        if (vertex_offset + vertex_count > vuvn->VUVNDesc.sNumVertex ||
+            (size_t)vertex_count > ((size_t)kMeshBufferVertexLimit - emitted) / 3)
+        {
+            break;
+        }
+        SGDVUMESHST *st = textured && st_data != nullptr ? st_data->ST() : nullptr;
+        if (textured)
+        {
+            FixUV(st, vertex_count);
+        }
+        const unsigned int base = (unsigned int)s_rt_gather.size();
+        for (int j = 0; j < vertex_count; j++)
+        {
+            const int index = vertex_offset + j;
+            const float *p;
+            const float *n;
+            if (preloaded)
+            {
+                p = vuvn_data->Type2()[index].vVertex;
+                n = vuvn_data->Type2()[index].vNormal;
+            }
+            else
+            {
+                p = RuntimeVectorPosition(vector_data, post_positions, index);
+                n = RuntimeVectorNormal(vector_data, post_normals, index);
+            }
+            if (p == nullptr || !std::isfinite(p[0]) || !std::isfinite(p[1]) ||
+                !std::isfinite(p[2]))
+            {
+                return false;
+            }
+            ReiPanResidentVertex v;
+            v.uv[0] = st != nullptr ? st[j].fS : 0.0f;
+            v.uv[1] = st != nullptr ? st[j].fT : 0.0f;
+            v.uv[2] = 0.0f;
+            v.uv[3] = 0.0f;
+            v.position[0] = p[0];
+            v.position[1] = p[1];
+            v.position[2] = p[2];
+            v.position[3] = 1.0f;
+            v.normal[0] = n != nullptr ? n[0] : 0.0f;
+            v.normal[1] = n != nullptr ? n[1] : 0.0f;
+            v.normal[2] = n != nullptr ? n[2] : 1.0f;
+            v.normal[3] = 0.0f;
+            s_rt_gather.push_back(v);
+        }
+        if (vertex_count >= 3)
+        {
+            emitted += (size_t)(vertex_count - 2) * 3;
+        }
+        s_rt_strips.push_back((unsigned short)vertex_count);
+        vertex_offset += vertex_count;
+        st_data = (SGDVUMESHSTDATA *)&st_data->ST()[vertex_count];
+    }
+    return emitted > 0 && s_rt_gather.size() <= 65535;
+}
+
+/* Whether GatherRuntimeVertices() would gather exactly what r holds, read
+ * straight from the source: the same walk, the same records, compared as they
+ * are built, so a resident hit costs no copy and a change stops at its first
+ * vertex.  False whenever the full gather might differ.
+ *
+ * stride > 1 compares only the vertices whose position in the gather is
+ * phase modulo stride (the strip walk itself is still checked in full), and
+ * leaves the UVs as they are: a 1.0 FixUV() would mend then reads as a
+ * difference, which sends the unit through the full gather that mends it. */
+bool RuntimeResidentStillSame(const RuntimeResident &r,
+                              SGDPROCUNITHEADER *vuvn,
+                              SGDPROCUNITHEADER *mesh,
+                              bool preloaded,
+                              const float *post_positions,
+                              const float *post_normals,
+                              unsigned int stride = 1,
+                              unsigned int phase = 0)
+{
+    const int num_mesh = mesh->VUMeshDesc.ucNumMesh;
+    const bool textured = (mesh->VUMeshDesc.ucMeshType & 0x02) != 0;
+    const _VECTORADDRESS *vector_data = (const _VECTORADDRESS *)&vuvn[3];
+    SGDVUVNDATA_PRESET *vuvn_data = (SGDVUVNDATA_PRESET *)&vuvn[1];
+    SGDVUMESHPOINTNUM *point_num = (SGDVUMESHPOINTNUM *)&mesh[4];
+    SGDVUMESHSTREGSET *st_regset = (SGDVUMESHSTREGSET *)&point_num[num_mesh];
+    SGDVUMESHSTDATA *st_data = (SGDVUMESHSTDATA *)&st_regset->auiVifCode[3];
+    int vertex_offset = 0;
+    size_t emitted = 0;
+    size_t out = 0;
+    size_t strip = 0;
+    const size_t have = r.vertices.size();
+
+    for (int i = 0; i < num_mesh; i++)
+    {
+        const int vertex_count = (int)point_num[i].uiPointNum;
+        if (vertex_count <= 0)
+        {
+            continue;
+        }
+        if (vertex_offset + vertex_count > vuvn->VUVNDesc.sNumVertex ||
+            (size_t)vertex_count > ((size_t)kMeshBufferVertexLimit - emitted) / 3)
+        {
+            break;
+        }
+        if (strip >= r.strips.size() || r.strips[strip] != (unsigned short)vertex_count ||
+            out + (size_t)vertex_count > have)
+        {
+            return false;
+        }
+        SGDVUMESHST *st = textured && st_data != nullptr ? st_data->ST() : nullptr;
+        if (textured && stride == 1)
+        {
+            FixUV(st, vertex_count);
+        }
+        /* The first j whose gather position (out + j) is phase mod stride. */
+        const size_t base = out;
+        const int j0 = (int)((phase + stride - (unsigned int)(base % stride)) % stride);
+        for (int j = j0; j < vertex_count; j += (int)stride)
+        {
+            const int index = vertex_offset + j;
+            const float *p;
+            const float *n;
+            if (preloaded)
+            {
+                p = vuvn_data->Type2()[index].vVertex;
+                n = vuvn_data->Type2()[index].vNormal;
+            }
+            else
+            {
+                p = RuntimeVectorPosition(vector_data, post_positions, index);
+                n = RuntimeVectorNormal(vector_data, post_normals, index);
+            }
+            if (p == nullptr)
+            {
+                return false;
+            }
+            ReiPanResidentVertex v;
+            v.uv[0] = st != nullptr ? st[j].fS : 0.0f;
+            v.uv[1] = st != nullptr ? st[j].fT : 0.0f;
+            v.uv[2] = 0.0f;
+            v.uv[3] = 0.0f;
+            v.position[0] = p[0];
+            v.position[1] = p[1];
+            v.position[2] = p[2];
+            v.position[3] = 1.0f;
+            v.normal[0] = n != nullptr ? n[0] : 0.0f;
+            v.normal[1] = n != nullptr ? n[1] : 0.0f;
+            v.normal[2] = n != nullptr ? n[2] : 1.0f;
+            v.normal[3] = 0.0f;
+            /* Bitwise, as the memcmp was: the stored vertices are all finite,
+             * so a non-finite source cannot match. */
+            {
+                uint32_t a[12];
+                uint32_t b[12];
+                std::memcpy(a, &v, sizeof(a));
+                std::memcpy(b, &r.vertices[base + (size_t)j], sizeof(b));
+                uint32_t diff = 0;
+                for (int k = 0; k < 12; k++)
+                {
+                    diff |= a[k] ^ b[k];
+                }
+                if (diff != 0)
+                {
+                    return false;
+                }
+            }
+        }
+        out = base + (size_t)vertex_count;
+        if (vertex_count >= 3)
+        {
+            emitted += (size_t)(vertex_count - 2) * 3;
+        }
+        strip++;
+        vertex_offset += vertex_count;
+        st_data = (SGDVUMESHSTDATA *)&st_data->ST()[vertex_count];
+    }
+    return emitted > 0 && out == have && strip == r.strips.size();
+}
+
+/* PushRuntimeStripTriangle()'s triangles, winding included, for a strip
+ * layout whose vertices sit back to back. */
+void StripIndices(const std::vector<unsigned short> &strips,
+                  std::vector<unsigned short> &out)
+{
+    out.clear();
+    unsigned int base = 0;
+    for (const unsigned short n : strips)
+    {
+        for (int j = 0; j + 2 < (int)n; j++)
+        {
+            if ((j & 1) == 0)
+            {
+                out.push_back((unsigned short)(base + j));
+                out.push_back((unsigned short)(base + j + 1));
+            }
+            else
+            {
+                out.push_back((unsigned short)(base + j + 1));
+                out.push_back((unsigned short)(base + j));
+            }
+            out.push_back((unsigned short)(base + j + 2));
+        }
+        base += n;
+    }
+}
+
+/* The unit's resident mesh, current with what it holds now.  Null with
+ * *stream_indices set: draw s_rt_gather with those triangles instead.  Null
+ * with it null: stream the old way.
+ *
+ * A mesh is built only once the unit has been seen twice with the same
+ * vertices: one that changes every frame (skinned, cloth) then never builds,
+ * and is soon marked volatile.  Building and releasing GPU buffers every frame
+ * is what the device could not take. */
+RuntimeResident *PrepareRuntimeResident(SGDPROCUNITHEADER *vuvn,
+                                        SGDPROCUNITHEADER *mesh,
+                                        bool preloaded,
+                                        const float *post_positions,
+                                        const float *post_normals,
+                                        const std::vector<unsigned short> **stream_indices)
+{
+    *stream_indices = nullptr;
+    const unsigned long long frame = ReiPan_RendererGetFrameIndex();
+    SweepRuntimeResident(frame);
+    RuntimeResident &r = s_runtime_resident[mesh];
+    r.used_frame = frame;
+    /* A resident mesh still current: no gather.  Debug bit 67108864 keeps the
+     * full gather and compare (A/B). */
+    if (r.mesh != 0 && frame >= r.volatile_until &&
+        (ReiPan_VitaDebugBits() & 67108864u) == 0)
+    {
+        bool same_now;
+        {
+            RP_SCOPE(rp_quick, 13);
+            /* Once every vertex has matched, a frame checks a quarter of them,
+             * a different quarter each frame: whatever moves a model moves
+             * most of its vertices, and a small edit still shows within
+             * kRtSampleStride frames.  A remap moves s_rt_epoch and brings
+             * back one full check. */
+            const bool sampled = r.full_epoch == s_rt_epoch;
+            same_now = RuntimeResidentStillSame(
+                r, vuvn, mesh, preloaded, post_positions, post_normals,
+                sampled ? kRtSampleStride : 1u,
+                sampled ? (unsigned int)(frame % kRtSampleStride) : 0u);
+            if (same_now && !sampled)
+            {
+                r.full_epoch = s_rt_epoch;
+            }
+        }
+        if (same_now)
+        {
+            g_rp_rt_stats[0]++;
+            return &r;
+        }
+    }
+    bool gathered;
+    {
+        RP_SCOPE(rp_gather, 12);
+        gathered = GatherRuntimeVertices(vuvn, mesh, preloaded, post_positions, post_normals);
+    }
+    if (!gathered)
+    {
+        g_rp_rt_stats[3]++;
+        return nullptr;
+    }
+    const auto stream = [&]() -> RuntimeResident * {
+        if (r.stream_indices.empty() || r.stream_strips != s_rt_strips)
+        {
+            r.stream_strips = s_rt_strips;
+            StripIndices(s_rt_strips, r.stream_indices);
+        }
+        *stream_indices = &r.stream_indices;
+        g_rp_rt_stats[2]++;
+        return nullptr;
+    };
+    if (frame < r.volatile_until)
+    {
+        return stream();
+    }
+    RP_T0(t_cmp);
+    const bool same =
+        r.vertices.size() == s_rt_gather.size() && r.strips == s_rt_strips &&
+        std::memcmp(r.vertices.data(), s_rt_gather.data(),
+                    s_rt_gather.size() * sizeof(ReiPanResidentVertex)) == 0;
+    RP_ACC(13, t_cmp);
+    if (same && r.mesh != 0)
+    {
+        g_rp_rt_stats[0]++;
+        return &r;
+    }
+    if (same)
+    {
+        /* Seen unchanged twice: worth a mesh. */
+        StripIndices(s_rt_strips, s_rt_indices16);
+        s_rt_indices.assign(s_rt_indices16.begin(), s_rt_indices16.end());
+        r.mesh = ReiPan_RendererCreateResidentMesh(
+            r.vertices.data(), (unsigned int)r.vertices.size(),
+            s_rt_indices.data(), (unsigned int)s_rt_indices.size());
+        if (r.mesh == 0)
+        {
+            return stream();
+        }
+        r.index_count = (unsigned int)s_rt_indices.size();
+        r.full_epoch = s_rt_epoch;   // just compared whole (the memcmp above)
+        g_rp_rt_stats[1]++;
+        return &r;
+    }
+
+    /* New or changed.  Changed again within a frame of the last change means
+     * it moves every frame: stop comparing it, for longer each time. */
+    if (r.changed_frame != 0 && frame <= r.changed_frame + 1)
+    {
+        r.churn++;
+    }
+    else
+    {
+        r.churn = 0;
+    }
+    r.changed_frame = frame != 0 ? frame : 1;
+    r.full_epoch = 0;
+    if (r.mesh != 0)
+    {
+        ReiPan_RendererReleaseResidentMesh(r.mesh);
+        r.mesh = 0;
+    }
+    if (r.churn >= 2)
+    {
+        ReleaseRuntimeResident(r);
+        r.volatile_span = r.volatile_span == 0
+                              ? kRuntimeVolatileFrames
+                              : std::min(r.volatile_span * 2, kRuntimeVolatileMax);
+        r.volatile_until = frame + r.volatile_span;
+        r.churn = 0;
+        return stream();
+    }
+    /* The candidate: built if the next draw brings the same. */
+    r.vertices = s_rt_gather;
+    r.strips = s_rt_strips;
+    return stream();
+}
+
+/* The unit's record while it is volatile and still has the strip layout its
+ * triangles were made for: its vertices can then go straight into the draw
+ * (WriteRuntimeVertices) -- no gather, no compare, no copies.  *vertex_count
+ * is what GatherRuntimeVertices() would gather.  Null: the usual way. */
+RuntimeResident *VolatileRuntimeUnit(SGDPROCUNITHEADER *vuvn,
+                                     SGDPROCUNITHEADER *mesh,
+                                     unsigned int *vertex_count_out)
+{
+    const unsigned long long frame = ReiPan_RendererGetFrameIndex();
+    const auto it = s_runtime_resident.find(mesh);
+    if (it == s_runtime_resident.end())
+    {
+        return nullptr;
+    }
+    RuntimeResident &r = it->second;
+    if (frame >= r.volatile_until || r.stream_indices.empty())
+    {
+        return nullptr;
+    }
+    /* GatherRuntimeVertices()'s strip walk, without the vertices. */
+    const int num_mesh = mesh->VUMeshDesc.ucNumMesh;
+    SGDVUMESHPOINTNUM *point_num = (SGDVUMESHPOINTNUM *)&mesh[4];
+    int vertex_offset = 0;
+    size_t emitted = 0;
+    size_t strip = 0;
+    const size_t strips = r.stream_strips.size();
+    for (int i = 0; i < num_mesh; i++)
+    {
+        const int vertex_count = (int)point_num[i].uiPointNum;
+        if (vertex_count <= 0)
+        {
+            continue;
+        }
+        if (vertex_offset + vertex_count > vuvn->VUVNDesc.sNumVertex ||
+            (size_t)vertex_count > ((size_t)kMeshBufferVertexLimit - emitted) / 3)
+        {
+            break;
+        }
+        if (strip >= strips || r.stream_strips[strip] != (unsigned short)vertex_count)
+        {
+            return nullptr;
+        }
+        if (vertex_count >= 3)
+        {
+            emitted += (size_t)(vertex_count - 2) * 3;
+        }
+        strip++;
+        vertex_offset += vertex_count;
+    }
+    if (emitted == 0 || strip != strips || vertex_offset > 65535)
+    {
+        return nullptr;
+    }
+    r.used_frame = frame;
+    SweepRuntimeResident(frame);
+    *vertex_count_out = (unsigned int)vertex_offset;
+    return &r;
+}
+
+/* GatherRuntimeVertices()'s walk, written as the draw's vertices with their
+ * colours: colors null is all (0, 0, 0, alpha), else each vertex's own,
+ * clamped as the stream clamps.  False on a null or non-finite position (the
+ * stream then draws it).  VolatileRuntimeUnit() has checked the walk. */
+bool WriteRuntimeVertices(ReiPanVitaV3 *out,
+                          SGDPROCUNITHEADER *vuvn,
+                          SGDPROCUNITHEADER *mesh,
+                          bool preloaded,
+                          const float *post_positions,
+                          const float *post_normals,
+                          const RUNTIME_VERTEX_COLORS *colors,
+                          float alpha)
+{
+    const int num_mesh = mesh->VUMeshDesc.ucNumMesh;
+    const bool textured = (mesh->VUMeshDesc.ucMeshType & 0x02) != 0;
+    const _VECTORADDRESS *vector_data = (const _VECTORADDRESS *)&vuvn[3];
+    SGDVUVNDATA_PRESET *vuvn_data = (SGDVUVNDATA_PRESET *)&vuvn[1];
+    SGDVUMESHPOINTNUM *point_num = (SGDVUMESHPOINTNUM *)&mesh[4];
+    SGDVUMESHSTREGSET *st_regset = (SGDVUMESHSTREGSET *)&point_num[num_mesh];
+    SGDVUMESHSTDATA *st_data = (SGDVUMESHSTDATA *)&st_regset->auiVifCode[3];
+    int vertex_offset = 0;
+    size_t emitted = 0;
+    const auto clampf = [](float v, float hi) {
+        return std::isfinite(v) ? std::min(hi, std::max(0.0f, v)) : 1.0f;
+    };
+
+    for (int i = 0; i < num_mesh; i++)
+    {
+        const int vertex_count = (int)point_num[i].uiPointNum;
+        if (vertex_count <= 0)
+        {
+            continue;
+        }
+        if (vertex_offset + vertex_count > vuvn->VUVNDesc.sNumVertex ||
+            (size_t)vertex_count > ((size_t)kMeshBufferVertexLimit - emitted) / 3)
+        {
+            break;
+        }
+        SGDVUMESHST *st = textured && st_data != nullptr ? st_data->ST() : nullptr;
+        if (textured)
+        {
+            FixUV(st, vertex_count);
+        }
+        /* The common case -- skinned (post) or preloaded, all-fragment
+         * lighting -- in a loop of its own: no per-vertex source or colour
+         * choice, and each vertex written front to back. */
+        if (colors == nullptr && (preloaded || post_positions != nullptr) &&
+            (preloaded || post_normals != nullptr) && vertex_offset >= 0)
+        {
+            const SGDVUMESHST st_zero{};
+            const SGDVUMESHST *stp = st != nullptr ? st : &st_zero;
+            const int st_step = st != nullptr ? 1 : 0;
+            for (int j = 0; j < vertex_count; j++, out++, stp += st_step)
+            {
+                const int index = vertex_offset + j;
+                const float *p;
+                const float *n;
+                if (preloaded)
+                {
+                    p = vuvn_data->Type2()[index].vVertex;
+                    n = vuvn_data->Type2()[index].vNormal;
+                }
+                else
+                {
+                    p = &post_positions[(size_t)index * 4];
+                    n = &post_normals[(size_t)index * 4];
+                }
+                const float x = p[0], y = p[1], z = p[2];
+                if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z))
+                {
+                    return false;
+                }
+                float *o = reinterpret_cast<float *>(out);
+                o[0] = x;
+                o[1] = y;
+                o[2] = z;
+                o[3] = 1.0f;
+                o[4] = stp->fS;
+                o[5] = stp->fT;
+                o[6] = 0.0f;
+                o[7] = 0.0f;
+                o[8] = 0.0f;
+                o[9] = alpha;
+                o[10] = n[0];
+                o[11] = n[1];
+                o[12] = n[2];
+            }
+        }
+        else
+        for (int j = 0; j < vertex_count; j++, out++)
+        {
+            const int index = vertex_offset + j;
+            const float *p;
+            const float *n;
+            if (preloaded)
+            {
+                p = vuvn_data->Type2()[index].vVertex;
+                n = vuvn_data->Type2()[index].vNormal;
+            }
+            else
+            {
+                p = RuntimeVectorPosition(vector_data, post_positions, index);
+                n = RuntimeVectorNormal(vector_data, post_normals, index);
+            }
+            if (p == nullptr || !std::isfinite(p[0]) || !std::isfinite(p[1]) ||
+                !std::isfinite(p[2]))
+            {
+                return false;
+            }
+            out->pos[0] = p[0];
+            out->pos[1] = p[1];
+            out->pos[2] = p[2];
+            out->pos[3] = 1.0f;
+            out->uv[0] = st != nullptr ? st[j].fS : 0.0f;
+            out->uv[1] = st != nullptr ? st[j].fT : 0.0f;
+            if (colors == nullptr)
+            {
+                out->col[0] = 0.0f;
+                out->col[1] = 0.0f;
+                out->col[2] = 0.0f;
+                out->col[3] = alpha;
+            }
+            else if (const float *c = RuntimeVertexColor(*colors, index))
+            {
+                out->col[0] = clampf(c[0], 2.0f);
+                out->col[1] = clampf(c[1], 2.0f);
+                out->col[2] = clampf(c[2], 2.0f);
+                out->col[3] = clampf(c[3], 1.0f);
+            }
+            else
+            {
+                out->col[0] = out->col[1] = out->col[2] = out->col[3] = 1.0f;
+            }
+            out->nrm[0] = n != nullptr ? n[0] : 0.0f;
+            out->nrm[1] = n != nullptr ? n[1] : 0.0f;
+            out->nrm[2] = n != nullptr ? n[2] : 1.0f;
+        }
+        if (vertex_count >= 3)
+        {
+            emitted += (size_t)(vertex_count - 2) * 3;
+        }
+        vertex_offset += vertex_count;
+        st_data = (SGDVUMESHSTDATA *)&st_data->ST()[vertex_count];
+    }
+    return true;
+}
+#endif
 
 void DrawRuntimeMesh(SGDFILEHEADER *owner,
                      SGDPROCUNITHEADER *vuvn,
@@ -3082,6 +4001,7 @@ void DrawRuntimeMesh(SGDFILEHEADER *owner,
     int                   stream_capacity;
     int                   unique_vertex_count;
 
+    RP_T0(t_prelude);
     if (vuvn == nullptr || mesh == nullptr || local_world == nullptr)
     {
         return;
@@ -3119,8 +4039,10 @@ void DrawRuntimeMesh(SGDFILEHEADER *owner,
      * already carries a normal -- octahedrally packed into the spare UV pair --
      * so there is nothing structural in the way; what was missing was that
      * PushRuntimeStripTriangle() never filled it in. */
+    RP_T0(t_lights);
     const bool fragment_lighting =
         BuildFragmentLightState(&fragment_lights, local_world) != 0;
+    RP_ACC(17, t_lights);
     const ReiPanLightState *fragment_lights_p =
         fragment_lighting ? &fragment_lights : nullptr;
 
@@ -3157,7 +4079,10 @@ void DrawRuntimeMesh(SGDFILEHEADER *owner,
         /* Lighting is deliberately lazy: the common indexed path now sends
          * normals to the GPU, while only exceptional decode/cache/upload
          * fallbacks pay the old per-vertex CPU cost. */
-        build_cpu_colors();
+        {
+            RP_SCOPE(rp_colors, 7);
+            build_cpu_colors();
+        }
         MeshStreamScope stream(tex0, stream_capacity, local_world,
                                fragment_lights_p, bound_texture, mesh);
         if (!stream)
@@ -3176,6 +4101,162 @@ void DrawRuntimeMesh(SGDFILEHEADER *owner,
         stream.Commit();
     };
 
+    RP_ACC(16, t_prelude);
+#ifdef __vita__
+    /* Debug bit 262144: runtime units streamed as before (A/B). */
+    if (ReiPan_RendererGetResidentMeshes() && (ReiPan_VitaDebugBits() & 262144u) == 0)
+    {
+        const bool preloaded = mesh_family == 0x80 || mesh_family == 0x82;
+        /* A volatile unit (skinned, cloth): its vertices straight into the
+         * draw.  Debug bit 8192 gathers them first, as before (A/B). */
+        unsigned int volatile_n = 0;
+        RuntimeResident *vr = (ReiPan_VitaDebugBits() & 8192u) == 0
+                                  ? VolatileRuntimeUnit(vuvn, mesh, &volatile_n)
+                                  : nullptr;
+        if (vr != nullptr)
+        {
+            RP_T0(t_direct);
+            const bool uniform =
+                !g_dbg_nolighting && !g_dbg_flatcolor && fragment_lights_p != nullptr &&
+                (fragment_lights_p->config[2] & REIPAN_VU1_TERM_DIRECTIONAL) != 0 &&
+                (ReiPan_VitaDebugBits() & 67108864u) == 0;
+            float alpha = 1.0f;
+            const RUNTIME_VERTEX_COLORS *cp = nullptr;
+            if (uniform)
+            {
+                const float a = Ps2AlphaFloat(fragment_lights_p->directional_diffuse[0][3]);
+                alpha = std::isfinite(a) ? std::min(1.0f, std::max(0.0f, a)) : 1.0f;
+            }
+            else
+            {
+                RP_SCOPE(rp_colors, 7);
+                build_cpu_colors();
+                cp = &colors;
+            }
+            int handled = 0;
+            auto *out = static_cast<ReiPanVitaV3 *>(ReiPan_VitaBeginIndexedMesh(
+                volatile_n, vr->stream_indices.data(),
+                (unsigned int)vr->stream_indices.size(), tex0, local_world,
+                fragment_lights_p, bound_texture, &handled));
+            bool drawn_ok = handled != 0;
+            if (out != nullptr)
+            {
+                drawn_ok = WriteRuntimeVertices(out, vuvn, mesh, preloaded, post_positions,
+                                                post_normals, cp, alpha);
+                ReiPan_VitaEndIndexedMesh(drawn_ok ? 1 : 0);
+            }
+            RP_ACC(14, t_direct);
+            RP_ACC(19, t_direct);
+            if (drawn_ok)
+            {
+                g_rp_rt_stats[2]++;
+                return;
+            }
+            g_rp_rt_stats[3]++;
+            draw_streamed_fallback();
+            return;
+        }
+        const std::vector<unsigned short> *stream_indices = nullptr;
+        RuntimeResident *rr = PrepareRuntimeResident(vuvn, mesh, preloaded,
+                                                     post_positions, post_normals,
+                                                     &stream_indices);
+        if (rr != nullptr || stream_indices != nullptr)
+        {
+            RP_T0(t_rgba);
+            /* The stream's own clamps (ReiPan_RendererAppendMeshTriangle). */
+            const auto clampf = [](float v, float hi) {
+                return std::isfinite(v) ? std::min(hi, std::max(0.0f, v)) : 1.0f;
+            };
+            const size_t n = rr != nullptr ? rr->vertices.size() : s_rt_gather.size();
+            /* Grown only, never shrunk: a shrink then a regrow would zero the
+             * tail the uniform fill below believes it still holds. */
+            if (s_rt_rgba.size() < n * 4)
+            {
+                s_rt_rgba.resize(n * 4);
+            }
+            /* All-fragment lighting: every vertex is black with the material
+             * alpha (BuildRuntimeVertexColors' early out), so fill that
+             * directly rather than build a per-vertex array and clamp it. */
+            const bool uniform_alpha =
+                !g_dbg_nolighting && !g_dbg_flatcolor && fragment_lights_p != nullptr &&
+                (fragment_lights_p->config[2] & REIPAN_VU1_TERM_DIRECTIONAL) != 0 &&
+                (ReiPan_VitaDebugBits() & 67108864u) == 0;
+            /* The uniform fill below, as it stands in s_rt_rgba: its alpha's
+             * bits and how many vertices it covers. */
+            static uint32_t s_fill_alpha = 0;
+            static size_t s_fill_n = 0;
+            uint32_t alpha_bits = 0;
+            if (uniform_alpha)
+            {
+                const float a = clampf(
+                    Ps2AlphaFloat(fragment_lights_p->directional_diffuse[0][3]), 1.0f);
+                std::memcpy(&alpha_bits, &a, sizeof(alpha_bits));
+                if (alpha_bits != s_fill_alpha || s_fill_n < n)
+                {
+                    float *o = s_rt_rgba.data();
+                    for (size_t i = 0; i < n; i++, o += 4)
+                    {
+                        o[0] = 0.0f;
+                        o[1] = 0.0f;
+                        o[2] = 0.0f;
+                        o[3] = a;
+                    }
+                    s_fill_alpha = alpha_bits;
+                    s_fill_n = n;
+                }
+                /* A resident unit's colours are then the alpha alone: name
+                 * them, and an unchanged range is not sent again. */
+                if (rr != nullptr)
+                {
+                    ReiPan_VitaColourHint(
+                        rr, ((unsigned long long)rr->mesh << 32) | alpha_bits);
+                }
+            }
+            else
+            {
+            s_fill_n = 0;
+            {
+                RP_SCOPE(rp_colors, 7);
+                build_cpu_colors();
+            }
+            for (size_t i = 0; i < n; i++)
+            {
+                const float *c = RuntimeVertexColor(colors, (int)i);
+                float *o = &s_rt_rgba[i * 4];
+                if (c != nullptr)
+                {
+                    o[0] = clampf(c[0], 2.0f);
+                    o[1] = clampf(c[1], 2.0f);
+                    o[2] = clampf(c[2], 2.0f);
+                    o[3] = clampf(c[3], 1.0f);
+                }
+                else
+                {
+                    o[0] = o[1] = o[2] = o[3] = 1.0f;
+                }
+            }
+            }
+            RP_ACC(9, t_rgba);
+            RP_T0(t_submit);
+            const bool drawn_ok = rr != nullptr
+                    ? ReiPan_RendererDrawResidentMesh(rr->mesh, 0, (unsigned int)n, 0,
+                                                      rr->index_count, s_rt_rgba.data(),
+                                                      tex0, local_world, fragment_lights_p,
+                                                      bound_texture) != 0
+                    : ReiPan_VitaDrawIndexedMesh(s_rt_gather.data(), (unsigned int)n,
+                                                 stream_indices->data(),
+                                                 (unsigned int)stream_indices->size(),
+                                                 s_rt_rgba.data(), tex0, local_world,
+                                                 fragment_lights_p, bound_texture) != 0;
+            RP_ACC(14, t_submit);
+            if (drawn_ok)
+            {
+                return;
+            }
+            g_rp_rt_stats[3]++;
+        }
+    }
+#endif
     draw_streamed_fallback();
 }
 
@@ -3207,6 +4288,12 @@ void ReiPan_Graph3dInvalidateSkinCache(SGDFILEHEADER *owner)
     s_cachedPostVUVNSource = nullptr;
     s_cachedPostVUVNPositions.clear();
     s_cachedPostVUVNNormals.clear();
+#ifdef __vita__
+    /* Runtime units keyed by addresses in this memory: back to a full check;
+     * the texel cache's copies of its textures go too. */
+    ReiPan_VitaTexelCacheForget();
+    s_rt_epoch++;
+#endif
 
     /* A character or item SGD being remapped retires its whole pack: the
      * memory is about to hold something else. */
@@ -3322,6 +4409,79 @@ int ReiPan_Graph3dTextureUploadBound(const void *tri2_head)
     RecordTri2Run(owner, tri2_head, false);
     ReiPan_RendererCountSkippedTextureUpload();
     return 1;
+}
+
+namespace
+{
+uint64_t Tim2Fingerprint(const void *source)
+{
+    const unsigned char *p = (const unsigned char *)source;
+    uint64_t h = 1469598103934665603ull;
+    for (int i = 0; i < 256; i++)
+    {
+        h = (h ^ p[i]) * 1099511628211ull;
+    }
+    return h != 0 ? h : 1;
+}
+}
+
+int ReiPan_Graph3dBeginTim2UploadOwners(void *source, SGDFILEHEADER *const *owners,
+                                        int count, int monotone)
+{
+    if (source == nullptr || owners == nullptr || count <= 0 ||
+        !ReiPan_RendererGetResidentTextures()
+#ifdef __vita__
+        || (ReiPan_VitaDebugBits() & 268435456u) != 0
+#endif
+        )
+    {
+        return ReiPan_Graph3dBeginTim2Upload(nullptr, REIPAN_TIM2_SOURCE_CHARACTER,
+                                             monotone);
+    }
+    const uint64_t fingerprint = Tim2Fingerprint(source);
+    std::vector<SGDFILEHEADER *> valid;
+    bool preset = false;
+    for (int i = 0; i < count; i++)
+    {
+        SGDFILEHEADER *owner = owners[i];
+        if (owner == nullptr || owner->uiVersionId != SGD_VALID_VERSIONID ||
+            owner->ucMapFlag == 0)
+        {
+            continue;
+        }
+        preset = preset || (owner->ucModelType & 1) != 0;
+        valid.push_back(owner);
+    }
+    auto found = s_tim2_sources.find(source);
+    if (found != s_tim2_sources.end() &&
+        (found->second.fingerprint != fingerprint || found->second.owners != valid))
+    {
+        RetireTim2Source(source);
+        found = s_tim2_sources.end();
+    }
+    if (found == s_tim2_sources.end())
+    {
+        Tim2Source entry;
+        entry.fingerprint = fingerprint;
+        entry.owners = valid;
+        for (SGDFILEHEADER *owner : valid)
+        {
+            ScanRuntimeOwnerTextures(owner, entry.tex0_values);
+        }
+        if (preset)
+        {
+            /* Its preset draws sample GS memory: keep sending. */
+            entry.textures[0].refused = true;
+            entry.textures[1].refused = true;
+        }
+        found = s_tim2_sources.emplace(source, std::move(entry)).first;
+        for (SGDFILEHEADER *owner : found->second.owners)
+        {
+            s_tim2_owner_source[owner] = source;
+        }
+    }
+    /* Registered: Begin finds the entry and takes it from there. */
+    return ReiPan_Graph3dBeginTim2Upload(source, REIPAN_TIM2_SOURCE_CHARACTER, monotone);
 }
 
 int ReiPan_Graph3dBeginTim2Upload(void *source, int kind,
@@ -3460,6 +4620,7 @@ void ReiPan_Graph3dDrawRuntimeMesh(SGDFILEHEADER *owner,
                                    const float *local_world)
 {
     ReiPanProfileScope profile(REIPAN_PROFILE_MESH_CPU);
+    RP_SCOPE(rp_rt, 5);
     DrawRuntimeMesh(owner, vuvn, mesh, local_world, nullptr, nullptr);
 }
 
@@ -3471,6 +4632,7 @@ void ReiPan_Graph3dDrawRuntimeMeshPost(
     const float (*post_vuvn)[2][4])
 {
     ReiPanProfileScope profile(REIPAN_PROFILE_MESH_CPU);
+    RP_SCOPE(rp_post, 11);
     const float *post_positions = nullptr;
     const float *post_normals = nullptr;
     int          vertex_count;
@@ -3588,7 +4750,14 @@ void ReiPan_Graph3dUploadGsImage(SGDPROCUNITHEADER *image_unit)
             load.trxreg.RRH != 0)
         {
             std::memcpy(&load.giftag1, qw, sizeof(load.giftag1));
+#ifdef __vita__
+            /* Model memory: the texel cache may keep these bytes. */
+            ReiPan_VitaStableUpload(1);
+#endif
             ReiPan_GsUpload(&load, (unsigned char *)(qw + 16));
+#ifdef __vita__
+            ReiPan_VitaStableUpload(0);
+#endif
             return;
         }
     }

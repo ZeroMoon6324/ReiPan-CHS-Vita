@@ -26,6 +26,11 @@
 #include "ingame/map/MapLight.h"        // MapLightSetPlayerOnly, MapLightMakeRoomReal
 #include "ingame/map/MapObjWrk.h"       // MAP_OBJ_MDL, MapObjGetNoByPut
 #include "ingame/movie_room_menu/prg/movie_projecter.h"    // IsMoviePhase
+#if defined(REIPAN_VITA)
+extern "C" unsigned long long ReiPan_VitaNowNs(void);
+extern "C" unsigned long long g_rp_mesh_ns[24];
+extern "C" unsigned int g_rp_mesh_n[24];
+#endif
 #include "reipan/gameplay/reipan_ots_geometry.h"   // PC: the camera collision's scenery
 
 static MAP_PUT       map_put_list[MAP_PUT_MAX];  // bss 0x389260
@@ -694,7 +699,16 @@ void MapPutDraw(u_int flags)
             if (put->visible)
                 MapPutLightPush();
             ReiPan_OtsGeomSuspend();
+#if defined(REIPAN_VITA)
+            const unsigned long long t_func = ReiPan_VitaNowNs();
+            const unsigned long long mesh_before = g_rp_mesh_ns[5] + g_rp_mesh_ns[11];
+#endif
             put->func(put, flags);
+#if defined(REIPAN_VITA)
+            g_rp_mesh_ns[8] += ReiPan_VitaNowNs() - t_func;
+            g_rp_mesh_ns[18] += g_rp_mesh_ns[5] + g_rp_mesh_ns[11] - mesh_before;
+            g_rp_mesh_n[8]++;
+#endif
             ReiPan_OtsGeomResume();
         }
         else if (MapPutGetObjDrawFlg() != 0)

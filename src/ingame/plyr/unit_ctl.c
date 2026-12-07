@@ -300,6 +300,10 @@ int GetDirTrg(u_char dir)
     if (dir < 2) {
         if (ReiPan_MouseActionFilmTrg(dir))
             return 1;
+#ifdef REIPAN_VITA
+        // Vita: d-pad left / right change film, no modifier needed.
+        return CheckPadTrgPlaySe(dir == 0 ? 0x8000 : 0x2000, -1, 0);
+#endif
         if (reipan_config.finder_dpad_mode == REIPAN_FINDER_DPAD_FILM)
             return CheckPadTrgPlaySe(dir == 0 ? 0x1000 : 0x4000, -1, 0);
         return UnitFinderFilmModifierHeld() &&

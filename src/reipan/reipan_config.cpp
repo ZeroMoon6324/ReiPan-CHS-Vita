@@ -48,7 +48,13 @@ static constexpr ReiPan_Config kDefaultConfig = {
         /* .anisotropy        = */ 1,
         /* .aspect_mode       = */ REIPAN_ASPECT_AUTO,
         /* .aspect_ratio      = */ 16.0f / 9.0f,
+#ifdef __vita__
+        /* The Vita evaluates the VU1 kernels in its vertex shader; the CPU
+         * pass was the largest cost on the device. */
+        /* .lighting_mode     = */ REIPAN_LIGHTING_FRAGMENT_ALL,
+#else
         /* .lighting_mode     = */ REIPAN_LIGHTING_VERTEX,
+#endif
         /* .shadow_filter     = */ REIPAN_SHADOW_FILTER_SOFT,
         /* .extra_presents    = */ 0,
         /* .interpolate_presents = */ 1,
@@ -195,7 +201,12 @@ static constexpr ReiPan_Config kDefaultConfig = {
     /* Up on a first run, so the settings are there to be found. */
     /* .overlay_menu_bar = */ 1,
 #endif
+#ifdef REIPAN_VITA
+    /* The d-pad changes film in the viewfinder (unit_ctl.c GetDirTrg). */
+    /* .finder_dpad_mode = */ REIPAN_FINDER_DPAD_FILM,
+#else
     /* .finder_dpad_mode = */ REIPAN_FINDER_DPAD_AIM,
+#endif
 };
 
 ReiPan_Config reipan_config = kDefaultConfig;
@@ -1519,7 +1530,14 @@ static void ConfigLoadOnce(void)
     if (reipan_config.finder_dpad_mode < REIPAN_FINDER_DPAD_AIM ||
         reipan_config.finder_dpad_mode > REIPAN_FINDER_DPAD_FILM)
         reipan_config.finder_dpad_mode = REIPAN_FINDER_DPAD_AIM;
+#ifdef REIPAN_VITA
+    /* Vita: in the viewfinder the d-pad changes film, as on the PS2; the
+     * stick aims.  The button layout is the Vita's own (reipan_input.cpp),
+     * not one a desktop settings file might carry. */
+    reipan_config.finder_dpad_mode = REIPAN_FINDER_DPAD_FILM;
+#else
     LoadInputBindings();
+#endif
     ReadTitle(&reipan_config.title, true);
 
     g_entries.clear();

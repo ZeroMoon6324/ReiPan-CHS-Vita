@@ -399,12 +399,25 @@ uint64_t ReiPan_ProfilerNow(void)
     return (uint64_t)SDL_GetPerformanceCounter();
 }
 
+#if defined(REIPAN_VITA)
+/* Phase timing runs one frame in g_reipan_timing_scale and counts for that
+ * many: a clock read costs ~0.7 us on the device (set by vita_renderer.cpp). */
+extern "C" int g_reipan_timing_on = 1;
+extern "C" int g_reipan_timing_scale = 1;
+#endif
+
 uint64_t ReiPan_ProfilerBeginPhase(ReiPanProfilePhase phase)
 {
     if (g_frame.start_counter == 0 || !ValidPhase(phase))
     {
         return 0;
     }
+#if defined(REIPAN_VITA)
+    if (!g_reipan_timing_on)
+    {
+        return 0;
+    }
+#endif
     return ReiPan_ProfilerNow();
 }
 
@@ -416,10 +429,20 @@ void ReiPan_ProfilerEndPhase(ReiPanProfilePhase phase,
     {
         return;
     }
+#if defined(REIPAN_VITA)
+    if (!g_reipan_timing_on)
+    {
+        return;
+    }
+#endif
     const uint64_t end_counter = ReiPan_ProfilerNow();
     if (end_counter >= start_counter)
     {
+#if defined(REIPAN_VITA)
+        AddPhaseTicks(phase, (end_counter - start_counter) * (uint64_t)g_reipan_timing_scale);
+#else
         AddPhaseTicks(phase, end_counter - start_counter);
+#endif
     }
 }
 

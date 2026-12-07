@@ -573,8 +573,15 @@ void EnsureLog()
      * captured rather than lost to a console. */
     SDL_SetLogOutputFunction(SdlLogOutput, nullptr);
 
+#if defined(VITA_FINAL)
+    /* The Vita release build: every record is flushed to the memory card as it
+     * is written, so only warnings and errors by default. */
+    constexpr spdlog::level::level_enum kDefaultLevel = spdlog::level::warn;
+#else
+    constexpr spdlog::level::level_enum kDefaultLevel = spdlog::level::debug;
+#endif
     const spdlog::level::level_enum level =
-        ParseLevel(SDL_getenv("REIPAN_LOG_LEVEL"), spdlog::level::debug);
+        ParseLevel(SDL_getenv("REIPAN_LOG_LEVEL"), kDefaultLevel);
     g_rom_enabled = EnvFlag("REIPAN_LOG_ROM", true);
     const bool console = EnvFlag("REIPAN_LOG_CONSOLE", true);
 

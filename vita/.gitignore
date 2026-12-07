@@ -1,0 +1,6 @@
+# Build output and local dependencies
+/build/
+/deps/
+/dist/
+/crash/
+*.log

@@ -4,6 +4,9 @@
 
 #include <SDL3/SDL_thread.h>
 #include <SDL3/SDL_mutex.h>
+#if defined(__vita__)
+extern "C" void ReiPan_VitaBackgroundThread(const char *what);  // vita_boot.cpp: off core 0
+#endif
 
 // The opaque handle types wrap the SDL primitives.  Threads carry a small
 // trampoline so the caller's void(*)(void*) entry runs under SDL's SDLCALL
@@ -34,6 +37,9 @@ struct ReiPan_Tls
 static int SDLCALL ThreadTrampoline(void *data)
 {
     ReiPan_Thread *t = (ReiPan_Thread *)data;
+#if defined(__vita__)
+    ReiPan_VitaBackgroundThread("ee/vblank");
+#endif
     if (t != 0 && t->entry != 0)
     {
         t->entry(t->arg);

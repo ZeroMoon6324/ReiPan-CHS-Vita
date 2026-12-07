@@ -1,13 +1,32 @@
+#if defined(REIPAN_VITA)
+/* Vita: the game's calls to these go through the render-frontend thread's
+ * stand-ins (the port's src/vita_rft.cpp), which run the ones here on that
+ * thread, in order with the draws.  Same list as its vita_impl_names.h. */
+#define ReiPan_GsUpload VitaImpl_GsUpload
+#define ReiPan_GsStore VitaImpl_GsStore
+#define ReiPan_GsCachedSendBegin VitaImpl_GsCachedSendBegin
+#define ReiPan_GsCachedSendEnd VitaImpl_GsCachedSendEnd
+#define ReiPan_GsSetUploadSuppressed VitaImpl_GsSetUploadSuppressed
+#define ReiPan_GsSetUploadObserver VitaImpl_GsSetUploadObserver
+#define ReiPan_GsGetUploadCountLive VitaImpl_GsGetUploadCountLive
+#endif
 #include "reipan_gs.h"
 #include "reipan_gs_c.h"
 #include "../reipan_profiler.h"
 
+#include <SDL3/SDL_log.h>
+#include <SDL3/SDL_stdinc.h>
 #include <SDL3/SDL_thread.h>
 
 #include <algorithm>
 #include <chrono>
+#if defined(REIPAN_VITA) && defined(__ARM_NEON)
+#include <arm_neon.h>
+#endif
 #include <cstdlib>
 #include <cstring>
+#include <memory>
+#include <unordered_map>
 #include <vector>
 
 namespace ReiPan::GS
@@ -143,12 +162,26 @@ static bool g_upload_suppressed = false;
 static void (*g_upload_observer)(const sceGsLoadImage *, void *) = nullptr;
 static void *g_upload_observer_user = nullptr;
 
+#if defined(REIPAN_VITA)
+/* Sampled: real (and scaled) one frame in four, frozen otherwise -- a clock
+ * read costs ~1 us on the device, and this file reads it thousands of times
+ * a frame.  Only differences are used, for the perf log. */
+/* vita_draw2d.cpp: an upload to a GS page replaces any screen capture the
+ * renderer keeps under that address (the last write wins, as on the GS). */
+extern "C" void ReiPan_VitaGsPageWritten(unsigned int dbp);
+extern "C" unsigned long long ReiPan_VitaNowNs(void);
+static uint64_t NowNs()
+{
+    return (uint64_t)ReiPan_VitaNowNs();
+}
+#else
 static uint64_t NowNs()
 {
     return (uint64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(
                std::chrono::steady_clock::now().time_since_epoch())
         .count();
 }
+#endif
 
 static inline bool InRangeGsByte(const std::vector<unsigned char>& mem, int addr) noexcept
 {
@@ -276,9 +309,42 @@ static int GsUploadWorkers()
     return 0;
 }
 
+#if defined(__vita__)
+/* Vita: each worker is pinned to a core of its own, highest first -- core 3
+ * when CapUnlocker makes it available, then 2 and 1 -- so the transfers run
+ * beside the game thread instead of queueing behind it.  vita_boot.cpp. */
+extern "C" int VitaPinCurrentThread(int core);
+
+struct VitaGsWorkerStart
+{
+    int (*fn)(void *);
+    void *arg;
+    int core;
+};
+
+static int VitaGsWorkerEntry(void *p)
+{
+    const VitaGsWorkerStart start = *static_cast<VitaGsWorkerStart *>(p);
+    delete static_cast<VitaGsWorkerStart *>(p);
+    VitaPinCurrentThread(start.core);
+    return start.fn(start.arg);
+}
+#endif
+
 static bool GsSpawnWorker(int (*fn)(void *), void *arg)
 {
+#if defined(__vita__)
+    static int next_core = 3;
+    VitaGsWorkerStart *start = new VitaGsWorkerStart{fn, arg, next_core};
+    next_core = next_core > 1 ? next_core - 1 : 3;
+    SDL_Thread *thread = SDL_CreateThread(VitaGsWorkerEntry, "gs-upload", start);
+    if (thread == nullptr)
+    {
+        delete start;
+    }
+#else
     SDL_Thread *thread = SDL_CreateThread(fn, "gs-upload", arg);
+#endif
     if (thread == nullptr)
     {
         return false;
@@ -1126,8 +1192,1514 @@ void ReiPan_GsUploadSplitStats(unsigned *split, unsigned *inline_count)
     }
 }
 
+#if defined(REIPAN_VITA)
+/* Vita: an upload whose bytes are already in place is skipped.
+ *
+ * The game re-sends many textures every frame, the way the PS2 streamed them
+ * into its small VRAM; on the Vita's CPU the swizzle of all of them was most
+ * of the frame.  An upload is skipped only when the same transfer (format,
+ * buffer, rectangle) last wrote these exact bytes AND no other transfer has
+ * touched any 8 KB GS page it covers since -- uploads and Clear() are the
+ * only writers of GS memory, so that is the whole of what could change it. */
+namespace
+{
+constexpr int kGsPages = ReiPan::GS::kGsVramSize / 8192;
+constexpr size_t kShadowLimit = 16u * 1024u * 1024u;
+
+struct UploadKey
+{
+    uint64_t a;
+    uint32_t b;
+    bool operator==(const UploadKey &o) const { return a == o.a && b == o.b; }
+};
+struct UploadKeyHash
+{
+    size_t operator()(const UploadKey &k) const
+    {
+        return (size_t)(k.a ^ (k.a >> 29) ^ ((uint64_t)k.b * 0x9e3779b1u));
+    }
+};
+struct UploadShadow
+{
+    std::vector<unsigned char> bytes;
+    uint32_t stamp = 0;
+};
+
+std::unordered_map<UploadKey, UploadShadow, UploadKeyHash> g_upload_shadow;
+uint32_t g_page_stamp[kGsPages];
+uint32_t g_stamp_counter = 1;
+size_t g_shadow_bytes = 0;
+uint64_t g_uploads_skipped = 0;
+
+/* The span of GS pages a transfer can write: a contiguous superset. */
+bool UploadPageSpan(const sceGsLoadImage *il, int *p0, int *p1)
+{
+    const int psm = (int)il->bitbltbuf.DPSM;
+    const int dbp = (int)il->bitbltbuf.DBP;
+    const int dbw = (int)il->bitbltbuf.DBW;
+    int page_w = 64;
+    int page_h = 32;
+    int pages_wide = dbw;
+    switch ((ReiPan::GS::PixelStorageFormat)psm)
+    {
+        case PSMZ16:
+        case PSMZ16S:
+        case PSMCT16:
+        case PSMCT16S:
+            page_h = 64;
+            break;
+        case PSMT8:
+            page_w = 128;
+            page_h = 64;
+            pages_wide = dbw >> 1;
+            break;
+        case PSMT4:
+            page_w = 128;
+            page_h = 128;
+            pages_wide = dbw >> 1;
+            break;
+        default:
+            break;
+    }
+    if (pages_wide < 1)
+        pages_wide = 1;
+    const int x0 = (int)il->trxpos.DSAX;
+    const int y0 = (int)il->trxpos.DSAY;
+    const int x1 = x0 + (int)il->trxreg.RRW - 1;
+    const int y1 = y0 + (int)il->trxreg.RRH - 1;
+    if (x0 < 0 || y0 < 0 || x1 < x0 || y1 < y0)
+        return false;
+    const int base = dbp >> 5;
+    *p0 = base + (y0 / page_h) * pages_wide + x0 / page_w;
+    *p1 = base + (y1 / page_h) * pages_wide + x1 / page_w + ((dbp & 31) != 0 ? 1 : 0);
+    return *p0 >= 0 && *p1 < kGsPages;
+}
+
+void StampPages(int p0, int p1)
+{
+    const uint32_t stamp = ++g_stamp_counter;
+    for (int p = p0; p <= p1; p++)
+        g_page_stamp[p] = stamp;
+}
+
+/* ---- deferred uploads ----------------------------------------------------
+ *
+ * The page-stamp skip above fails for the common case: two textures that take
+ * turns in the same GS pages every frame, as the PS2's small VRAM made the
+ * game do.  Neither ever finds its own bytes still in place, so both were
+ * swizzled every frame -- ~1.7 MB and ~80 ms a frame in a room.
+ *
+ * So GS memory is no longer written when an upload arrives.  Each upload is
+ * queued, and every 256-byte GS block remembers which queued (or written)
+ * uploads own which of its 512 nibbles.  A texture's cache key is then made
+ * from the identities of the blocks it reads instead of from their bytes:
+ * the same uploads in the same places give the same key whatever happened in
+ * between, so a texture that is already decoded is found again without its
+ * bytes ever being swizzled.  The queue is written out (in order) only when
+ * something has to read GS memory itself -- decoding a texture the cache has
+ * not seen, or a GS->host store -- and an upload whose nibbles have all been
+ * overwritten by later ones is dropped from it unwritten. */
+struct NibbleMask
+{
+    uint64_t w[8];
+};
+
+bool MaskEmpty(const NibbleMask &m)
+{
+    uint64_t any = 0;
+    for (int i = 0; i < 8; i++)
+        any |= m.w[i];
+    return any == 0;
+}
+
+bool MaskEqual(const NibbleMask &a, const NibbleMask &b)
+{
+    return std::memcmp(a.w, b.w, sizeof(a.w)) == 0;
+}
+
+bool MaskFull(const NibbleMask &m)
+{
+    uint64_t all = ~0ull;
+    for (int i = 0; i < 8; i++)
+        all &= m.w[i];
+    return all == ~0ull;
+}
+
+struct BlockCover
+{
+    int block;
+    NibbleMask mask;
+    unsigned lanes;   // see "Lane form"; 0 when the mask is not whole lanes
+};
+
+struct InPlaceMemo;
+struct DeferredWrite
+{
+    struct InPlaceMemo *memo = nullptr;   // its shape's memo, while it names this write
+    uint64_t content_id = 0;
+    int psm = 0, dbp = 0, dbw = 0, x = 0, y = 0, w = 0, h = 0;
+    std::shared_ptr<const std::vector<unsigned char>> bytes;
+    uint64_t seq = 0;          // queue order
+    int refs = 0;
+    bool materialized = false;
+    bool dropped = false;
+};
+
+/* "Already in place" without the block walk.  Per upload shape: the last
+ * write it made, its content and the identity epoch then.  The write unsets
+ * w the moment any of its nibbles is overwritten (Clobber), and every path
+ * that drops identities wholesale moves the epoch, so while w is set and the
+ * epoch holds, every block entry that write made is still there, as made --
+ * exactly what the walk would find.  Nodes live in a fixed pool and are
+ * recycled, never freed: a write's back pointer stays safe to test. */
+struct InPlaceMemo
+{
+    DeferredWrite *w = nullptr;
+    uint64_t cid = 0;
+    uint64_t epoch = 0;
+};
+inline void Clobber(DeferredWrite *w)
+{
+    if (w->memo != nullptr && w->memo->w == w)
+        w->memo->w = nullptr;
+}
+
+struct BlockEntry
+{
+    DeferredWrite *write;
+    NibbleMask mask;
+};
+
+struct ContentShadow
+{
+    std::shared_ptr<const std::vector<unsigned char>> bytes;
+    uint64_t id = 0;
+    const unsigned char *src = nullptr;   // the host bytes it was last taken from
+    uint32_t trusted = 0;                 // reuses since the last full compare
+};
+/* Set during a cached send (ReiPan_GsCachedSendBegin): the same host bytes at
+ * the same place are taken to be the same picture, without comparing them.
+ * g_force_full: that send's periodic full check -- compare everything. */
+bool g_trust_host = false;
+bool g_force_full = false;
+
+/* The same host buffer sent to the same place again is taken to hold the same
+ * picture when a sample of it still matches (both ends and 32 spots between):
+ * comparing every byte of ~1.5 MB of re-sent textures a frame cost ~13 ms on
+ * the Vita.  A full compare still runs every 30th reuse of a copy. */
+bool SampleEqual(const unsigned char *a, const unsigned char *b, size_t n)
+{
+    const size_t edge = n < 64 ? n : 64;
+    if (std::memcmp(a, b, edge) != 0 || std::memcmp(a + n - edge, b + n - edge, edge) != 0)
+        return false;
+    if (n <= 512)
+        return std::memcmp(a, b, n) == 0;
+    const size_t step = (n - 8) / 32;
+    for (size_t i = 1; i < 32; i++)
+    {
+        const size_t o = i * step;
+        if (std::memcmp(a + o, b + o, 8) != 0)
+            return false;
+    }
+    return true;
+}
+/* The last few distinct contents each transfer shape carried: a slot the
+ * game refills with A, B, A, B... keeps both copies instead of re-copying. */
+struct ContentRecent
+{
+    ContentShadow items[4];
+    int next = 0;
+};
+
+constexpr int kGsBlocks = ReiPan::GS::kGsVramSize / 256;
+std::vector<std::vector<BlockEntry>> g_block_entries(kGsBlocks);
+/* Lane form.  Nibble n of a block is lane n % 8: the same nibble of each of
+ * the block's 64 32-bit words.  The H formats write whole lanes (PSMT8H lanes
+ * 6-7, PSMT4HL 6, PSMT4HH 7) and a full-block upload writes all eight, so most
+ * blocks only ever hold whole-lane writes -- and the opening scene sends
+ * ~22000 such block-writes a frame.  A block in lane form keeps one owner per
+ * lane (each holding one reference) and an empty entry list; readers see it
+ * through EntriesOf() as the entries the list would hold.  The first write
+ * that is not whole lanes turns it back into entries. */
+struct BlockLanes
+{
+    DeferredWrite *owner[8];
+};
+std::vector<BlockLanes> g_block_lanes(kGsBlocks, BlockLanes{});
+std::vector<uint8_t> g_block_lane_form(kGsBlocks, 0);
+/* Debug switches from the port: 2048 no SmallContentId, 4096 no deferral,
+ * 16384 no lane form. */
+unsigned g_gs_dbg = 0;
+std::vector<uint64_t> g_block_id(kGsBlocks, 0);
+std::vector<uint8_t> g_block_dirty(kGsBlocks, 1);
+uint64_t g_gs_epoch = 1;
+constexpr size_t kInPlaceMemos = 8192;
+InPlaceMemo g_memo_pool[kInPlaceMemos];
+size_t g_memo_used = 0;
+/* Set by DeferUpload() for the DeferUploadContent() call it makes. */
+InPlaceMemo *g_cur_memo = nullptr;
+std::vector<DeferredWrite *> g_deferred;
+size_t g_deferred_live = 0;
+/* Consecutive blocks of a cover that take the same whole lanes: what the
+ * lane-form paths walk, instead of each block's 72-byte cover (25000 blocks
+ * a frame in a room).  lanes 0: one block that is not whole lanes. */
+struct LaneRun
+{
+    int first;        // block
+    int count;
+    unsigned lanes;
+    int cover_index;  // of `first` in the cover
+};
+struct CoverInfo
+{
+    std::vector<BlockCover> blocks;
+    std::vector<LaneRun> runs;
+};
+std::unordered_map<UploadKey, CoverInfo, UploadKeyHash> g_cover_cache;
+std::unordered_map<UploadKey, ContentRecent, UploadKeyHash> g_content;
+uint64_t g_content_counter = 0;
+uint64_t g_deferred_seq = 0;
+/* Where the GS upload time goes on the Vita (reported with perf:). */
+struct GsVitaStats
+{
+    uint64_t hash_ns = 0, cover_ns = 0, entries_ns = 0, flush_ns = 0, observer_ns = 0;
+    uint64_t defers = 0, in_place = 0, covers = 0, flushes = 0, flushed = 0, trusted = 0,
+             memo_hits = 0;
+    uint64_t flushed_bytes = 0, fallbacks = 0, store_flushes = 0, download_flushes = 0;
+    uint64_t hash_flushes = 0, check_ns = 0, blocks = 0, identity_memo = 0;
+    uint64_t small_ns = 0, small_bytes = 0, cmp_ns = 0, cmp_bytes = 0, copy_ns = 0, copy_bytes = 0;
+    uint64_t full_blocks = 0, entries_before = 0, lane_blocks = 0;
+    uint64_t psm_blocks[64] = {}, psm_ups[64] = {}, psm_inplace[64] = {}, psm_fresh[64] = {};
+};
+GsVitaStats g_vstats;
+int g_dump_uploads = 0;
+struct TexIdentityTrack
+{
+    /* Sixteen: a staging slot (TBP 2bc0) carries a dozen textures a frame in
+     * the mirror corridor, each a cache hit by identity -- not a reason to
+     * hash bytes.  Changes are counted per window of lookups, and a quiet
+     * window ends bytes mode: it used to be for life, and every lookup in
+     * it flushed the queue (7 a frame, ~14 ms, in that corridor). */
+    uint64_t recent[16] = {};
+    int next = 0;
+    int changes = 0;
+    int lookups = 0;
+    bool bytes = false;
+};
+std::unordered_map<uint64_t, TexIdentityTrack> g_tex_identity;
+/* Bytes mode's answers by identity.  An identity is made of what the writes
+ * that hold the bytes carried, so one seen before names the same bytes: its
+ * hash is reused instead of flushing the queue and hashing them again (the
+ * story menu's backdrop, 256 KB twice a frame, 30-40 ms on the Vita). */
+std::unordered_map<uint64_t, uint64_t> g_identity_bytes;
+std::vector<int> g_cover_slot(kGsBlocks, -1);
+
+inline uint64_t Mix64(uint64_t h, uint64_t v)
+{
+    h ^= v + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
+    h ^= h >> 31;
+    h *= 0xbf58476d1ce4e5b9ull;
+    h ^= h >> 29;
+    return h;
+}
+
+void Unref(DeferredWrite *w)
+{
+    if (--w->refs > 0)
+        return;
+    if (w->materialized)
+    {
+        delete w;
+    }
+    else if (!w->dropped)
+    {
+        /* Every nibble it would write has been overwritten since: it never
+         * needs writing.  The queue still holds it and deletes it. */
+        w->dropped = true;
+        w->bytes.reset();
+        g_deferred_live--;
+    }
+}
+
+inline uint64_t LanePattern(unsigned lanes)
+{
+    return (uint64_t)(lanes & 0xffu) * 0x0101010101010101ull;
+}
+
+/* The lanes a mask is made of; 0 when it is not whole lanes. */
+unsigned MaskLanes(const NibbleMask &m)
+{
+    const unsigned lanes = (unsigned)(m.w[0] & 0xffu);
+    const uint64_t p = LanePattern(lanes);
+    for (int i = 0; i < 8; i++)
+    {
+        if (m.w[i] != p)
+            return 0;
+    }
+    return lanes;
+}
+
+NibbleMask LaneMask(unsigned lanes)
+{
+    NibbleMask m;
+    const uint64_t p = LanePattern(lanes);
+    for (int i = 0; i < 8; i++)
+        m.w[i] = p;
+    return m;
+}
+
+/* A block's entries as readers see them, whichever form it is in.  The lane
+ * view lives in one scratch list: use it before asking for another block. */
+const std::vector<BlockEntry> &EntriesOf(int b)
+{
+    if (g_block_lane_form[(size_t)b] == 0)
+        return g_block_entries[(size_t)b];
+    static std::vector<BlockEntry> view;
+    view.clear();
+    const BlockLanes &lanes = g_block_lanes[(size_t)b];
+    unsigned done = 0;
+    for (int l = 0; l < 8; l++)
+    {
+        DeferredWrite *o = lanes.owner[l];
+        if (o == nullptr || ((done >> l) & 1u) != 0)
+            continue;
+        unsigned mine = 0;
+        for (int k = l; k < 8; k++)
+        {
+            if (lanes.owner[k] == o)
+                mine |= 1u << k;
+        }
+        done |= mine;
+        view.push_back(BlockEntry{o, LaneMask(mine)});
+    }
+    return view;
+}
+
+/* Lane form -> entries, before a write that is not whole lanes. */
+void LanesToEntries(int b)
+{
+    if (g_block_lane_form[(size_t)b] == 0)
+        return;
+    BlockLanes &lanes = g_block_lanes[(size_t)b];
+    std::vector<BlockEntry> &entries = g_block_entries[(size_t)b];
+    entries.clear();
+    unsigned done = 0;
+    for (int l = 0; l < 8; l++)
+    {
+        DeferredWrite *o = lanes.owner[l];
+        if (o == nullptr || ((done >> l) & 1u) != 0)
+            continue;
+        unsigned mine = 0;
+        for (int k = l; k < 8; k++)
+        {
+            if (lanes.owner[k] == o)
+                mine |= 1u << k;
+        }
+        done |= mine;
+        entries.push_back(BlockEntry{o, LaneMask(mine)});
+        o->refs -= __builtin_popcount(mine) - 1;   /* one per lane -> one per entry */
+    }
+    for (int l = 0; l < 8; l++)
+        lanes.owner[l] = nullptr;
+    g_block_lane_form[(size_t)b] = 0;
+}
+
+/* Entries -> lane form, when every entry is whole lanes (an empty block is). */
+bool EntriesToLanes(int b)
+{
+    std::vector<BlockEntry> &entries = g_block_entries[(size_t)b];
+    for (const BlockEntry &e : entries)
+    {
+        if (MaskLanes(e.mask) == 0)
+            return false;
+    }
+    BlockLanes &lanes = g_block_lanes[(size_t)b];
+    for (const BlockEntry &e : entries)
+    {
+        const unsigned mine = MaskLanes(e.mask);
+        for (int l = 0; l < 8; l++)
+        {
+            if (((mine >> l) & 1u) != 0)
+                lanes.owner[l] = e.write;
+        }
+        e.write->refs += __builtin_popcount(mine) - 1;
+    }
+    entries.clear();
+    g_block_lane_form[(size_t)b] = 1;
+    return true;
+}
+
+void ForgetLanes()
+{
+    for (size_t b = 0; b < g_block_lanes.size(); b++)
+    {
+        if (g_block_lane_form[b] == 0)
+            continue;
+        for (DeferredWrite *&o : g_block_lanes[b].owner)
+        {
+            if (o != nullptr)
+            {
+                DeferredWrite *w = o;
+                o = nullptr;
+                Unref(w);
+            }
+        }
+        g_block_lane_form[b] = 0;
+    }
+}
+
+void MarkAllBlocksDirty()
+{
+    std::fill(g_block_dirty.begin(), g_block_dirty.end(), (uint8_t)1);
+}
+
+void ApplyUpload(int psm, int dbp, int dbw, int x, int y, int w, int h,
+                 const unsigned char *data)
+{
+    unsigned char *image = const_cast<unsigned char *>(data);
+    switch ((ReiPan::GS::PixelStorageFormat)psm)
+    {
+        case PSMZ32:
+        case PSMCT32:
+            ReiPan::GS::gsHelper.UploadPSMCT32(dbp, dbw, x, y, w, h, image);
+            break;
+        case PSMZ24:
+        case PSMCT24:
+            ReiPan::GS::gsHelper.UploadPSMCT24(dbp, dbw, x, y, w, h, image);
+            break;
+        case PSMZ16:
+        case PSMZ16S:
+        case PSMCT16:
+        case PSMCT16S:
+            ReiPan::GS::gsHelper.UploadPSMCT16(dbp, dbw, x, y, w, h, image);
+            break;
+        case PSMT4:
+        case PSMT4HL:
+        case PSMT4HH:
+            ReiPan::GS::gsHelper.UploadPSMT4(dbp, dbw, x, y, w, h, image, psm);
+            break;
+        case PSMT8:
+        case PSMT8H:
+            ReiPan::GS::gsHelper.UploadPSMT8(dbp, dbw, x, y, w, h, image, psm);
+            break;
+        default:
+            break;
+    }
+}
+
+/* Write every queued upload into GS memory, in order. */
+void FlushDeferredUploads()
+{
+    if (g_deferred.empty())
+        return;
+    ReiPanProfileScope profile_scope(REIPAN_PROFILE_GS_UPLOAD);
+    const uint64_t t0 = NowNs();
+    g_vstats.flushes++;
+    for (DeferredWrite *w : g_deferred)
+    {
+        if (w->dropped)
+        {
+            delete w;
+            continue;
+        }
+        g_vstats.flushed++;
+        g_vstats.flushed_bytes += w->bytes->size();
+        ApplyUpload(w->psm, w->dbp, w->dbw, w->x, w->y, w->w, w->h, w->bytes->data());
+        w->materialized = true;
+        w->bytes.reset();
+    }
+    g_deferred.clear();
+    g_deferred_live = 0;
+    g_gs_frame_metrics.upload_ms += (double)(NowNs() - t0) / 1000000.0;
+    g_vstats.flush_ns += NowNs() - t0;
+}
+
+/* The newest queued upload that writes into [addr, addr + size). */
+uint64_t LastQueuedSeqIn(int addr, int size)
+{
+    uint64_t last = 0;
+    if (size <= 0)
+        return 0;
+    const int b0 = std::max(0, addr >> 8);
+    const int b1 = std::min(kGsBlocks - 1, (addr + size - 1) >> 8);
+    for (int b = b0; b <= b1; b++)
+    {
+        for (const BlockEntry &e : EntriesOf(b))
+        {
+            if (!e.write->materialized && e.write->seq > last)
+                last = e.write->seq;
+        }
+    }
+    return last;
+}
+
+/* Write the queue out up to and including upload `seq`: enough for a read of
+ * any region whose newest queued writer is `seq`, and still in order. */
+void FlushDeferredThrough(uint64_t seq)
+{
+    if (seq == 0 || g_deferred.empty())
+        return;
+    if (seq >= g_deferred.back()->seq)
+    {
+        FlushDeferredUploads();
+        return;
+    }
+    ReiPanProfileScope profile_scope(REIPAN_PROFILE_GS_UPLOAD);
+    const uint64_t t0 = NowNs();
+    g_vstats.flushes++;
+    size_t i = 0;
+    for (; i < g_deferred.size() && g_deferred[i]->seq <= seq; i++)
+    {
+        DeferredWrite *w = g_deferred[i];
+        if (w->dropped)
+        {
+            delete w;
+            continue;
+        }
+        g_vstats.flushed++;
+        g_vstats.flushed_bytes += w->bytes->size();
+        ApplyUpload(w->psm, w->dbp, w->dbw, w->x, w->y, w->w, w->h, w->bytes->data());
+        w->materialized = true;
+        w->bytes.reset();
+        g_deferred_live--;
+    }
+    g_deferred.erase(g_deferred.begin(), g_deferred.begin() + (std::ptrdiff_t)i);
+    g_gs_frame_metrics.upload_ms += (double)(NowNs() - t0) / 1000000.0;
+    g_vstats.flush_ns += NowNs() - t0;
+}
+
+/* A read of these GS byte ranges needs only the queued writes into them and,
+ * for each of those, the earlier queued writes into its own bytes (so that
+ * overlapping writes still land in order).  The rest stay queued: a store
+ * the game made every frame of a small area flushed the whole queue up to its
+ * writer -- 59 texture uploads, 41 ms a frame in the heaviest rooms.
+ * Debug bit 8388608: flush everything up to `need`, as before. */
+void FlushDeferredForRanges(const int (*ranges)[2], int nranges, uint64_t need)
+{
+    if (need == 0 || g_deferred.empty())
+        return;
+    if ((g_gs_dbg & 8388608u) != 0)
+    {
+        FlushDeferredThrough(need);
+        return;
+    }
+    size_t end = 0;
+    while (end < g_deferred.size() && g_deferred[end]->seq <= need)
+        end++;
+    if (end == 0)
+        return;
+    static std::vector<std::pair<int, int>> regs;
+    static std::vector<char> pick;
+    regs.clear();
+    for (int i = 0; i < nranges; i++)
+        regs.emplace_back(ranges[i][0], ranges[i][1]);
+    pick.assign(end, 0);
+    size_t picked = 0;
+    for (size_t k = end; k-- > 0;)
+    {
+        DeferredWrite *w = g_deferred[k];
+        if (w->dropped)
+            continue;
+        sceGsLoadImage il{};
+        il.bitbltbuf.DBP = (u_long)w->dbp;
+        il.bitbltbuf.DBW = (u_long)w->dbw;
+        il.bitbltbuf.DPSM = (u_long)w->psm;
+        il.trxpos.DSAX = (u_long)w->x;
+        il.trxpos.DSAY = (u_long)w->y;
+        il.trxreg.RRW = (u_long)w->w;
+        il.trxreg.RRH = (u_long)w->h;
+        int a = 0, sz = 0;
+        if (!GetUploadRegion(&il, &a, &sz) || a < 0 || sz <= 0 ||
+            (int64_t)a + sz > (int64_t)ReiPan::GS::kGsVramSize)
+        {
+            FlushDeferredThrough(need);   // a shape the ranges cannot describe
+            return;
+        }
+        for (const auto &r : regs)
+        {
+            if (a < r.first + r.second && r.first < a + sz)
+            {
+                pick[k] = 1;
+                picked++;
+                regs.emplace_back(a, sz);
+                break;
+            }
+        }
+    }
+    if (picked == 0)
+    {
+        FlushDeferredThrough(need);   // the block bookkeeping saw a writer we did not
+        return;
+    }
+    ReiPanProfileScope profile_scope(REIPAN_PROFILE_GS_UPLOAD);
+    const uint64_t t0 = NowNs();
+    g_vstats.flushes++;
+    size_t keep = 0;
+    for (size_t k = 0; k < g_deferred.size(); k++)
+    {
+        DeferredWrite *w = g_deferred[k];
+        if (k < end && pick[k])
+        {
+            g_vstats.flushed++;
+            g_vstats.flushed_bytes += w->bytes->size();
+            ApplyUpload(w->psm, w->dbp, w->dbw, w->x, w->y, w->w, w->h, w->bytes->data());
+            w->materialized = true;
+            w->bytes.reset();
+            g_deferred_live--;
+            continue;
+        }
+        g_deferred[keep++] = w;
+    }
+    g_deferred.resize(keep);
+    g_gs_frame_metrics.upload_ms += (double)(NowNs() - t0) / 1000000.0;
+    g_vstats.flush_ns += NowNs() - t0;
+}
+
+/* Which nibbles of which blocks a transfer writes -- the same addresses the
+ * swizzle writes.  Computed once per transfer shape. */
+bool ComputeCoverage(int psm, int dbp, int dbw, int x0, int y0, int w, int h,
+                     std::vector<BlockCover> &out)
+{
+    out.clear();
+    const unsigned nibble_wrap = (unsigned)ReiPan::GS::kGsVramSize * 2u - 1u;
+    for (int y = y0; y < y0 + h; y++)
+    {
+        for (int x = x0; x < x0 + w; x++)
+        {
+            int first = 0;
+            const int n = ReiPan::GS::PixelNibbles(psm, dbp, dbw, x, y, &first);
+            if (n == 0)
+            {
+                for (const BlockCover &c : out)
+                    g_cover_slot[c.block] = -1;
+                out.clear();
+                return false;
+            }
+            for (int k = 0; k < n; k++)
+            {
+                const unsigned nib = ((unsigned)first + (unsigned)k) & nibble_wrap;
+                const int block = (int)(nib >> 9);
+                const int bit = (int)(nib & 511);
+                int slot = g_cover_slot[block];
+                if (slot < 0)
+                {
+                    slot = (int)out.size();
+                    g_cover_slot[block] = slot;
+                    out.push_back(BlockCover{block, {}, 0});
+                }
+                out[(size_t)slot].mask.w[bit >> 6] |= 1ull << (bit & 63);
+            }
+        }
+    }
+    for (const BlockCover &c : out)
+        g_cover_slot[c.block] = -1;
+    return !out.empty();
+}
+
+uint64_t BlockId(int b)
+{
+    if (g_block_dirty[(size_t)b] && g_block_lane_form[(size_t)b] != 0)
+    {
+        /* The same id EntriesOf() would give, without building its view:
+         * one entry per owner, its mask the owner's lanes. */
+        uint64_t h = Mix64(g_gs_epoch * 0x100000001b3ull, (uint64_t)b);
+        const BlockLanes &lanes = g_block_lanes[(size_t)b];
+        unsigned done = 0;
+        for (int l = 0; l < 8; l++)
+        {
+            const DeferredWrite *o = lanes.owner[l];
+            if (o == nullptr || ((done >> l) & 1u) != 0)
+                continue;
+            unsigned mine = 0;
+            for (int k = l; k < 8; k++)
+            {
+                if (lanes.owner[k] == o)
+                    mine |= 1u << k;
+            }
+            done |= mine;
+            h = Mix64(h, o->content_id);
+            const uint64_t p = LanePattern(mine);
+            for (int i = 0; i < 8; i++)
+                h = Mix64(h, p);
+        }
+        g_block_id[(size_t)b] = h;
+        g_block_dirty[(size_t)b] = 0;
+    }
+    else if (g_block_dirty[(size_t)b])
+    {
+        uint64_t h = Mix64(g_gs_epoch * 0x100000001b3ull, (uint64_t)b);
+        for (const BlockEntry &e : EntriesOf(b))
+        {
+            h = Mix64(h, e.write->content_id);
+            for (int i = 0; i < 8; i++)
+                h = Mix64(h, e.mask.w[i]);
+        }
+        g_block_id[(size_t)b] = h;
+        g_block_dirty[(size_t)b] = 0;
+    }
+    return g_block_id[(size_t)b];
+}
+
+/* What the bytes [addr, addr + size) hold, as an identity.  A block only
+ * partly inside the range contributes only the writes that reach that part:
+ * a CLUT block holds many CLUTs, and one of them being animated must not
+ * make every texture using a neighbour look new each frame -- which is what
+ * whole-block identities did (17 "new" textures a frame, until memory ran
+ * out). */
+uint64_t RegionIdentity(int addr, int size, uint64_t seed)
+{
+    uint64_t h = seed;
+    if (size <= 0)
+        return h;
+    const int end = addr + size;
+    const int b0 = std::max(0, addr >> 8);
+    const int b1 = std::min(kGsBlocks - 1, (end - 1) >> 8);
+    for (int b = b0; b <= b1; b++)
+    {
+        const int lo = std::max(addr, b << 8) - (b << 8);
+        const int hi = std::min(end, (b + 1) << 8) - (b << 8);
+        if (lo == 0 && hi == 256)
+        {
+            h = Mix64(h, BlockId(b));
+            continue;
+        }
+        NibbleMask range{};
+        for (int nib = lo * 2; nib < hi * 2; nib++)
+            range.w[nib >> 6] |= 1ull << (nib & 63);
+        h = Mix64(h, Mix64(g_gs_epoch * 0x100000001b3ull, ((uint64_t)b << 20) |
+                                                            ((uint64_t)lo << 10) |
+                                                            (uint64_t)hi));
+        for (const BlockEntry &e : EntriesOf(b))
+        {
+            NibbleMask m;
+            uint64_t any = 0;
+            for (int i = 0; i < 8; i++)
+            {
+                m.w[i] = e.mask.w[i] & range.w[i];
+                any |= m.w[i];
+            }
+            if (any == 0)
+                continue;
+            h = Mix64(h, e.write->content_id);
+            for (int i = 0; i < 8; i++)
+                h = Mix64(h, m.w[i]);
+        }
+    }
+    return h;
+}
+
+bool DeferUploadContent(int psm, int dbp, int dbw, int x, int y, int w, int h,
+                        const ContentShadow &content,
+                        const CoverInfo &cover_info, int n)
+{
+    const std::vector<BlockCover> &cover = cover_info.blocks;
+    const std::vector<LaneRun> &runs = cover_info.runs;
+    const uint64_t cid = content.id;
+    const uint64_t te = NowNs();
+    struct EntriesTimer
+    {
+        uint64_t t;
+        ~EntriesTimer() { g_vstats.entries_ns += NowNs() - t; }
+    } entries_timer{te};
+    InPlaceMemo *const memo = g_cur_memo;
+    g_cur_memo = nullptr;
+    if (memo != nullptr && memo->w != nullptr && memo->cid == cid &&
+        memo->epoch == g_gs_epoch && (g_gs_dbg & 536870912u) == 0)
+    {
+        g_vstats.memo_hits++;
+        g_vstats.psm_ups[psm & 63]++;
+        g_uploads_skipped++;
+        g_vstats.in_place++;
+        g_vstats.psm_inplace[psm & 63]++;
+        return true;
+    }
+    /* Already in place: every nibble it writes still belongs to an earlier
+     * upload of the same bytes to the same place. */
+    auto entries_in_place = [&](const BlockCover &c) {
+        for (const BlockEntry &e : EntriesOf(c.block))
+        {
+            if (e.write->content_id == cid && MaskEqual(e.mask, c.mask))
+                return true;
+        }
+        return false;
+    };
+    bool in_place = true;
+    for (const LaneRun &r : runs)
+    {
+        for (int k = 0; in_place && k < r.count; k++)
+        {
+            const int blk = r.first + k;
+            if (g_block_lane_form[(size_t)blk] != 0)
+            {
+                /* Lane form: its entries are its owners' whole lanes, so one
+                 * equal to the cover is an owner holding exactly r.lanes (a
+                 * cover that is not whole lanes matches none). */
+                bool found = false;
+                if (r.lanes != 0)
+                {
+                    const BlockLanes &lanes = g_block_lanes[(size_t)blk];
+                    const DeferredWrite *o = lanes.owner[__builtin_ctz(r.lanes)];
+                    found = o != nullptr && o->content_id == cid;
+                    for (int l = 0; found && l < 8; l++)
+                    {
+                        if ((((r.lanes >> l) & 1u) != 0) != (lanes.owner[l] == o))
+                            found = false;
+                    }
+                }
+                in_place = found;
+            }
+            else
+            {
+                in_place = entries_in_place(cover[(size_t)(r.cover_index + k)]);
+            }
+        }
+        if (!in_place)
+            break;
+    }
+    g_vstats.check_ns += NowNs() - te;
+    g_vstats.blocks += cover.size();
+    g_vstats.psm_blocks[psm & 63] += cover.size();
+    g_vstats.psm_ups[psm & 63]++;
+    if (in_place)
+    {
+        g_uploads_skipped++;
+        g_vstats.in_place++;
+        g_vstats.psm_inplace[psm & 63]++;
+        return true;
+    }
+
+    {
+        /* A real write: the pages it covers change (ReiPan_GsCachedSendBegin). */
+        sceGsLoadImage sil{};
+        sil.bitbltbuf.DBP = (u_long)dbp;
+        sil.bitbltbuf.DBW = (u_long)dbw;
+        sil.bitbltbuf.DPSM = (u_long)psm;
+        sil.trxpos.DSAX = (u_long)x;
+        sil.trxpos.DSAY = (u_long)y;
+        sil.trxreg.RRW = (u_long)w;
+        sil.trxreg.RRH = (u_long)h;
+        int sp0 = 0, sp1 = kGsPages - 1;
+        if (!UploadPageSpan(&sil, &sp0, &sp1))
+        {
+            sp0 = 0;
+            sp1 = kGsPages - 1;
+        }
+        StampPages(sp0, sp1);
+    }
+
+    auto *write = new DeferredWrite;
+    write->content_id = cid;
+    if (memo != nullptr)
+    {
+        write->memo = memo;
+        memo->w = write;
+        memo->cid = cid;
+        memo->epoch = g_gs_epoch;
+    }
+    write->psm = psm;
+    write->dbp = dbp;
+    write->dbw = dbw;
+    write->x = x;
+    write->y = y;
+    write->w = w;
+    write->h = h;
+    write->bytes = content.bytes;
+
+    /* Lanes taken from the same earlier upload, block after block, give up
+     * their references in one go. */
+    DeferredWrite *pend = nullptr;
+    int pend_n = 0;
+    auto flush_refs = [&]() {
+        if (pend != nullptr)
+        {
+            pend->refs -= pend_n - 1;
+            Unref(pend);
+            pend = nullptr;
+            pend_n = 0;
+        }
+    };
+    auto entries_write = [&](const BlockCover &c) {
+        LanesToEntries(c.block);
+        std::vector<BlockEntry> &entries = g_block_entries[(size_t)c.block];
+        g_vstats.entries_before += entries.size();
+        if (MaskFull(c.mask))
+        {
+            g_vstats.full_blocks++;
+            /* The whole block is rewritten: everyone before loses it. */
+            for (const BlockEntry &e : entries)
+            {
+                Clobber(e.write);
+                Unref(e.write);
+            }
+            entries.clear();
+            entries.push_back(BlockEntry{write, c.mask});
+            write->refs++;
+            g_block_dirty[(size_t)c.block] = 1;
+            return;
+        }
+        size_t keep = 0;
+        for (size_t i = 0; i < entries.size(); i++)
+        {
+            BlockEntry e = entries[i];
+            bool hit = false;
+            for (int k = 0; k < 8; k++)
+            {
+                hit = hit || (e.mask.w[k] & c.mask.w[k]) != 0;
+                e.mask.w[k] &= ~c.mask.w[k];
+            }
+            if (hit)
+                Clobber(e.write);
+            if (MaskEmpty(e.mask))
+            {
+                Unref(e.write);
+                continue;
+            }
+            entries[keep++] = e;
+        }
+        entries.resize(keep);
+        entries.push_back(BlockEntry{write, c.mask});
+        write->refs++;
+        g_block_dirty[(size_t)c.block] = 1;
+    };
+    const bool lanes_ok = (g_gs_dbg & 16384u) == 0;
+    uint64_t lane_blocks = 0;
+    for (const LaneRun &r : runs)
+    {
+        if (r.lanes == 0 || !lanes_ok)
+        {
+            flush_refs();
+            for (int k = 0; k < r.count; k++)
+                entries_write(cover[(size_t)(r.cover_index + k)]);
+            continue;
+        }
+        const int lane_n = __builtin_popcount(r.lanes);
+        for (int k = 0; k < r.count; k++)
+        {
+            const int blk = r.first + k;
+            if (g_block_lane_form[(size_t)blk] == 0)
+            {
+                flush_refs();
+                if (!EntriesToLanes(blk))
+                {
+                    entries_write(cover[(size_t)(r.cover_index + k)]);
+                    continue;
+                }
+            }
+            DeferredWrite **owner = g_block_lanes[(size_t)blk].owner;
+            unsigned m = r.lanes;
+            while (m != 0)
+            {
+                const int l = __builtin_ctz(m);
+                m &= m - 1;
+                DeferredWrite *o = owner[l];
+                if (o != nullptr)
+                {
+                    Clobber(o);
+                    if (o == pend)
+                    {
+                        pend_n++;
+                    }
+                    else
+                    {
+                        flush_refs();
+                        pend = o;
+                        pend_n = 1;
+                    }
+                }
+                owner[l] = write;
+            }
+            write->refs += lane_n;
+            g_block_dirty[(size_t)blk] = 1;
+            lane_blocks++;
+        }
+    }
+    flush_refs();
+    g_vstats.lane_blocks += lane_blocks;
+    write->seq = ++g_deferred_seq;
+    g_deferred.push_back(write);
+    g_deferred_live++;
+    if (g_deferred_live > 3072)
+    {
+        /* Nothing has read GS memory for a long while: write the backlog
+         * out rather than keep every copy alive. */
+        FlushDeferredUploads();
+    }
+
+    /* Keep the queue from filling with dropped entries. */
+    if (g_deferred.size() > 2 * g_deferred_live + 256)
+    {
+        size_t keep = 0;
+        for (DeferredWrite *d : g_deferred)
+        {
+            if (d->dropped)
+                delete d;
+            else
+                g_deferred[keep++] = d;
+        }
+        g_deferred.resize(keep);
+    }
+
+    int up_addr;
+    int up_size;
+    sceGsLoadImage il{};
+    il.bitbltbuf.DBP = (u_long)dbp;
+    il.bitbltbuf.DBW = (u_long)dbw;
+    il.bitbltbuf.DPSM = (u_long)psm;
+    il.trxpos.DSAX = (u_long)x;
+    il.trxpos.DSAY = (u_long)y;
+    il.trxreg.RRW = (u_long)w;
+    il.trxreg.RRH = (u_long)h;
+    if (GetUploadRegion(&il, &up_addr, &up_size))
+    {
+        g_pending_uploads.push_back({up_addr, up_size});
+    }
+    g_gs_frame_metrics.upload_count++;
+    g_gs_frame_metrics.upload_bytes += (uint64_t)n;
+    return true;
+}
+
+/* Drop every block's record of who wrote it.  The queue must be empty. */
+void ForgetBlockIdentities()
+{
+    for (std::vector<BlockEntry> &entries : g_block_entries)
+    {
+        for (BlockEntry &e : entries)
+            Unref(e.write);
+        entries.clear();
+    }
+    ForgetLanes();
+    g_gs_epoch++;
+    MarkAllBlocksDirty();
+}
+
+void ResetUploadShadow()
+{
+    /* Live queued uploads are owned by block entries from here on: marked
+     * written, the last Unref() below deletes them. */
+    for (DeferredWrite *w : g_deferred)
+    {
+        if (w->dropped)
+            delete w;
+        else
+            w->materialized = true;
+    }
+    g_deferred.clear();
+    g_deferred_live = 0;
+    for (std::vector<BlockEntry> &entries : g_block_entries)
+    {
+        for (BlockEntry &e : entries)
+            Unref(e.write);
+        entries.clear();
+    }
+    ForgetLanes();
+    g_content.clear();
+    g_tex_identity.clear();
+    g_identity_bytes.clear();
+    g_gs_epoch++;
+    MarkAllBlocksDirty();
+    g_upload_shadow.clear();
+    g_shadow_bytes = 0;
+    StampPages(0, kGsPages - 1);
+}
+
+UploadKey ShapeKey(int psm, int dbp, int dbw, int x, int y, int w, int h)
+{
+    return UploadKey{(uint64_t)dbp | ((uint64_t)dbw << 14) | ((uint64_t)psm << 20) |
+                         ((uint64_t)x << 26) | ((uint64_t)y << 37),
+                     (uint32_t)w | ((uint32_t)h << 12)};
+}
+
+/* The blocks (and nibbles) a transfer of this shape touches, computed once. */
+const CoverInfo *CoverFor(const UploadKey &key, int psm, int dbp, int dbw,
+                          int x, int y, int w, int h)
+{
+    auto it = g_cover_cache.find(key);
+    if (it == g_cover_cache.end())
+    {
+        const uint64_t tc = NowNs();
+        if (g_cover_cache.size() > 8192)
+            g_cover_cache.clear();
+        CoverInfo info;
+        const bool ok = ComputeCoverage(psm, dbp, dbw, x, y, w, h, info.blocks);
+        g_vstats.covers++;
+        g_vstats.cover_ns += NowNs() - tc;
+        if (!ok)
+            return nullptr;
+        for (size_t i = 0; i < info.blocks.size(); i++)
+        {
+            BlockCover &c = info.blocks[i];
+            c.lanes = MaskLanes(c.mask);
+            if (c.lanes != 0 && !info.runs.empty())
+            {
+                LaneRun &last = info.runs.back();
+                if (last.lanes == c.lanes && last.first + last.count == c.block)
+                {
+                    last.count++;
+                    continue;
+                }
+            }
+            info.runs.push_back(LaneRun{c.block, 1, c.lanes, (int)i});
+        }
+        it = g_cover_cache.emplace(key, std::move(info)).first;
+    }
+    return &it->second;
+}
+
+/* The newest queued upload a read of this rectangle depends on (0: none;
+ * ~0: unknown, flush everything). */
+uint64_t ReadNeedSeq(int psm, int dbp, int dbw, int x, int y, int w, int h)
+{
+    if (g_deferred.empty())
+        return 0;
+    if (w <= 0 || h <= 0)
+        return 0;
+    const CoverInfo *cover =
+        CoverFor(ShapeKey(psm, dbp, dbw, x, y, w, h), psm, dbp, dbw, x, y, w, h);
+    if (cover == nullptr)
+        return ~0ull;
+    uint64_t last = 0;
+    for (const BlockCover &c : cover->blocks)
+    {
+        if (g_block_lane_form[(size_t)c.block] != 0)
+        {
+            for (const DeferredWrite *o : g_block_lanes[(size_t)c.block].owner)
+            {
+                if (o != nullptr && !o->materialized && o->seq > last)
+                    last = o->seq;
+            }
+            continue;
+        }
+        for (const BlockEntry &e : EntriesOf(c.block))
+        {
+            if (!e.write->materialized && e.write->seq > last)
+                last = e.write->seq;
+        }
+    }
+    return last;
+}
+
+/* Queue `image` instead of writing it.  False when it has to be written now
+ * (a format the coverage walk does not know). */
+/* A content id from the bytes themselves, for small transfers (CLUTs).  One
+ * CLUT slot is refilled with more than four palettes a frame, so the recent-
+ * copy ring below thrashed and each re-send got a new id -- every texture
+ * using it changed identity each frame, fell back to hashing its bytes, and
+ * flushed the whole queue to do it.  32-bit arithmetic (two murmur3-style
+ * lanes): 64-bit multiplies are what made HashBytes slow on this CPU. */
+#if defined(REIPAN_VITA) && defined(__ARM_NEON)
+/* Four murmur3 lanes over 16 bytes a step: the scalar loop below ran at ~4
+ * cycles a byte on the device, and every upload of up to 4 KB pays it. */
+uint64_t SmallContentId(const unsigned char *data, int n)
+{
+    static const uint32_t kSeed[4] = {0x9747b28cu, 0x85ebca6bu, 0xc2b2ae35u, 0x27d4eb2fu};
+    uint32x4_t v = veorq_u32(vld1q_u32(kSeed), vdupq_n_u32((uint32_t)n));
+    const uint32x4_t c1 = vdupq_n_u32(0xcc9e2d51u);
+    const uint32x4_t c2 = vdupq_n_u32(0x1b873593u);
+    const uint32x4_t c3 = vdupq_n_u32(0xe6546b64u);
+    int i = 0;
+    for (; i + 16 <= n; i += 16)
+    {
+        if ((i & 31) == 0)
+            __builtin_prefetch(data + i + 512);
+        uint32x4_t m = vreinterpretq_u32_u8(vld1q_u8(data + i));
+        m = vmulq_u32(m, c1);
+        m = vsriq_n_u32(vshlq_n_u32(m, 15), m, 17);
+        m = vmulq_u32(m, c2);
+        v = veorq_u32(v, m);
+        v = vsriq_n_u32(vshlq_n_u32(v, 13), v, 19);
+        v = vaddq_u32(vmulq_n_u32(v, 5u), c3);
+    }
+    uint32_t lane[4];
+    vst1q_u32(lane, v);
+    uint32_t a = lane[0] ^ (lane[2] * 0x01000193u);
+    uint32_t b = lane[1] ^ (lane[3] * 0x2127599bu);
+    for (; i < n; i++)
+    {
+        a = (a ^ data[i]) * 0x01000193u;
+        b = (b + data[i]) * 0x2127599bu;
+    }
+    auto fmix = [](uint32_t h) {
+        h ^= h >> 16;
+        h *= 0x85ebca6bu;
+        h ^= h >> 13;
+        h *= 0xc2b2ae35u;
+        h ^= h >> 16;
+        return h;
+    };
+    a = fmix(a ^ lane[2]);
+    b = fmix(b ^ lane[3] ^ a);
+    const uint64_t id = ((uint64_t)a << 32) | b;
+    return id != 0 ? id : 1;
+}
+
+/* memcmp(...) == 0 at memory speed: newlib's ran at ~40 MB/s on the device
+ * (1.5 MB of uploads compared a frame: 35 ms). */
+bool BytesEqual(const unsigned char *a, const unsigned char *b, size_t n)
+{
+    size_t i = 0;
+    for (; i + 64 <= n; i += 64)
+    {
+        __builtin_prefetch(a + i + 512);
+        __builtin_prefetch(a + i + 544);
+        __builtin_prefetch(b + i + 512);
+        __builtin_prefetch(b + i + 544);
+        const uint8x16_t d0 = veorq_u8(vld1q_u8(a + i), vld1q_u8(b + i));
+        const uint8x16_t d1 = veorq_u8(vld1q_u8(a + i + 16), vld1q_u8(b + i + 16));
+        const uint8x16_t d2 = veorq_u8(vld1q_u8(a + i + 32), vld1q_u8(b + i + 32));
+        const uint8x16_t d3 = veorq_u8(vld1q_u8(a + i + 48), vld1q_u8(b + i + 48));
+        const uint8x16_t d = vorrq_u8(vorrq_u8(d0, d1), vorrq_u8(d2, d3));
+        const uint32x2_t r = vpmax_u32(vget_low_u32(vreinterpretq_u32_u8(d)),
+                                       vget_high_u32(vreinterpretq_u32_u8(d)));
+        if ((vget_lane_u32(r, 0) | vget_lane_u32(r, 1)) != 0)
+            return false;
+    }
+    return std::memcmp(a + i, b + i, n - i) == 0;
+}
+#else
+bool BytesEqual(const unsigned char *a, const unsigned char *b, size_t n)
+{
+    return std::memcmp(a, b, n) == 0;
+}
+
+uint64_t SmallContentId(const unsigned char *data, int n)
+{
+    uint32_t a = 0x9747b28cu ^ (uint32_t)n;
+    uint32_t b = 0x85ebca6bu + (uint32_t)n * 0x9e3779b9u;
+    int i = 0;
+    for (; i + 4 <= n; i += 4)
+    {
+        uint32_t k;
+        std::memcpy(&k, data + i, 4);
+        uint32_t m = k * 0xcc9e2d51u;
+        m = (m << 15) | (m >> 17);
+        m *= 0x1b873593u;
+        a ^= m;
+        a = (a << 13) | (a >> 19);
+        a = a * 5u + 0xe6546b64u;
+        b = (b ^ k) * 0x01000193u;
+        b ^= b >> 15;
+    }
+    for (; i < n; i++)
+    {
+        a = (a ^ data[i]) * 0x01000193u;
+        b = (b + data[i]) * 0x2127599bu;
+    }
+    auto fmix = [](uint32_t h) {
+        h ^= h >> 16;
+        h *= 0x85ebca6bu;
+        h ^= h >> 13;
+        h *= 0xc2b2ae35u;
+        h ^= h >> 16;
+        return h;
+    };
+    const uint64_t id = ((uint64_t)fmix(a) << 32) | fmix(b ^ a);
+    return id != 0 ? id : 1;
+}
+#endif
+
+bool DeferUpload(const sceGsLoadImage *il, const unsigned char *image)
+{
+    const int psm = (int)il->bitbltbuf.DPSM;
+    const int dbp = (int)il->bitbltbuf.DBP;
+    const int dbw = (int)il->bitbltbuf.DBW;
+    const int x = (int)il->trxpos.DSAX;
+    const int y = (int)il->trxpos.DSAY;
+    const int w = (int)il->trxreg.RRW;
+    const int h = (int)il->trxreg.RRH;
+    const int n = TextureByteSize(psm, w, h);
+    if (n <= 0 || w <= 0 || h <= 0)
+        return false;
+    if ((g_gs_dbg & 4096u) != 0)
+        return false;
+
+    const UploadKey key = ShapeKey(psm, dbp, dbw, x, y, w, h);
+    {
+        static std::unordered_map<UploadKey, uint32_t, UploadKeyHash> memo_index;
+        auto mi = memo_index.find(key);
+        if (mi == memo_index.end())
+        {
+            if (g_memo_used >= kInPlaceMemos)
+            {
+                /* Recycle the pool: stale back pointers only ever test
+                 * w == themselves, which a recycled node never is. */
+                memo_index.clear();
+                g_memo_used = 0;
+            }
+            InPlaceMemo &node = g_memo_pool[g_memo_used];
+            node = InPlaceMemo{};
+            mi = memo_index.emplace(key, (uint32_t)g_memo_used++).first;
+        }
+        g_cur_memo = &g_memo_pool[mi->second];
+    }
+
+    g_vstats.defers++;
+    const CoverInfo *cover_p = CoverFor(key, psm, dbp, dbw, x, y, w, h);
+    if (cover_p == nullptr)
+        return false;
+    const CoverInfo &cover = *cover_p;
+
+    /* The same picture sent to the same place keeps its id however many
+     * others were sent there in between: it is compared against the last
+     * four this shape carried (memcmp -- a different picture usually differs
+     * in its first bytes, and hashing every byte ran at ~35 MB/s here).  New
+     * bytes get a new, never reused id. */
+    const uint64_t th = NowNs();
+    if (g_content.size() > 4096)
+    {
+        /* Only the reuse copies go; queued uploads keep theirs. */
+        g_content.clear();
+    }
+    ContentRecent &recent = g_content[key];
+    if (n <= 4096 && (g_gs_dbg & 2048u) == 0)
+    {
+        const uint64_t sid = SmallContentId(image, n);
+        g_vstats.small_bytes += (uint64_t)n;
+        g_vstats.small_ns += NowNs() - th;
+        for (int k = 0; k < 4; k++)
+        {
+            ContentShadow &c = recent.items[(recent.next + 3 - k) & 3];
+            if (c.bytes && c.id == sid && c.bytes->size() == (size_t)n)
+            {
+                g_vstats.hash_ns += NowNs() - th;
+                return DeferUploadContent(psm, dbp, dbw, x, y, w, h, c, cover, n);
+            }
+        }
+        ContentShadow &fresh = recent.items[recent.next];
+        recent.next = (recent.next + 1) & 3;
+        const uint64_t tcp = NowNs();
+        fresh.bytes = std::make_shared<const std::vector<unsigned char>>(image, image + n);
+        fresh.id = sid;
+        g_vstats.copy_ns += NowNs() - tcp;
+        g_vstats.copy_bytes += (uint64_t)n;
+        g_vstats.hash_ns += NowNs() - th;
+        return DeferUploadContent(psm, dbp, dbw, x, y, w, h, fresh, cover, n);
+    }
+    const uint64_t tcmp = NowNs();
+    if (!g_force_full && (g_gs_dbg & 33554432u) == 0)
+    {
+        for (int k = 0; k < 4; k++)
+        {
+            ContentShadow &c = recent.items[(recent.next + 3 - k) & 3];
+            if (c.bytes && c.src == image && c.bytes->size() == (size_t)n &&
+                (g_trust_host || (c.trusted < 30 && SampleEqual(c.bytes->data(), image, (size_t)n))))
+            {
+                c.trusted++;
+                g_vstats.trusted++;
+                g_vstats.cmp_ns += NowNs() - tcmp;
+                g_vstats.hash_ns += NowNs() - th;
+                return DeferUploadContent(psm, dbp, dbw, x, y, w, h, c, cover, n);
+            }
+        }
+    }
+    for (int k = 0; k < 4; k++)
+    {
+        ContentShadow &c = recent.items[(recent.next + 3 - k) & 3];
+        if (c.bytes && c.bytes->size() == (size_t)n &&
+            BytesEqual(c.bytes->data(), image, (size_t)n))
+        {
+            c.src = image;
+            c.trusted = 0;
+            g_vstats.cmp_ns += NowNs() - tcmp;
+            g_vstats.cmp_bytes += (uint64_t)n;
+            if (g_dump_uploads)
+                SDL_Log("gsdump: dbp %04x dbw %d psm %02x %d,%d %dx%d n %d recent %d upl %d",
+                        dbp, dbw, psm, x, y, w, h, n, k, g_upload_suppressed ? 1 : 0);
+            g_vstats.hash_ns += NowNs() - th;
+            return DeferUploadContent(psm, dbp, dbw, x, y, w, h, c, cover, n);
+        }
+    }
+    if (g_dump_uploads)
+        SDL_Log("gsdump: dbp %04x dbw %d psm %02x %d,%d %dx%d n %d NEW", dbp, dbw, psm, x, y, w,
+                h, n);
+    g_vstats.cmp_ns += NowNs() - tcmp;
+    ContentShadow &fresh = recent.items[recent.next];
+    recent.next = (recent.next + 1) & 3;
+    const uint64_t tcp = NowNs();
+    fresh.bytes = std::make_shared<const std::vector<unsigned char>>(image, image + n);
+    fresh.src = image;
+    fresh.trusted = 0;
+    g_vstats.copy_ns += NowNs() - tcp;
+    g_vstats.copy_bytes += (uint64_t)n;
+    /* From the bytes, like a small transfer: a picture pushed out of the
+     * four-copy ring by others cycling through the same slot (five PSMT8
+     * textures a frame at TBP 2bc0) comes back with the id it had, so the
+     * textures reading it keep theirs instead of falling back to hashing
+     * their bytes -- which flushed the whole queue, ~8 ms, twice a frame.
+     * Only a ring miss pays for the hash. */
+    fresh.id = SmallContentId(image, n);
+    g_vstats.psm_fresh[psm & 63]++;
+    if (fresh.id == 0)
+        fresh.id = 1;
+    g_vstats.hash_ns += NowNs() - th;
+    return DeferUploadContent(psm, dbp, dbw, x, y, w, h, fresh, cover, n);
+}
+}  // namespace
+
+extern "C" unsigned long long ReiPan_GsUploadsSkipped(void)
+{
+    return g_uploads_skipped;
+}
+
+extern "C" void ReiPan_GsSetDebug(unsigned value)
+{
+    g_gs_dbg = value;
+}
+
+extern "C" void ReiPan_GsDumpUploads(int on)
+{
+    g_dump_uploads = on;
+}
+
+extern "C" void ReiPan_GsVitaStats(char *buf, int size, unsigned frames)
+{
+    if (buf == nullptr || size <= 0)
+        return;
+    const double f = frames > 0 ? (double)frames : 1.0;
+    const GsVitaStats &v = g_vstats;
+    size_t cover_blocks = 0;
+    for (const auto &kv : g_cover_cache)
+        cover_blocks += kv.second.blocks.capacity();
+    size_t queued_bytes = 0;
+    for (const DeferredWrite *w : g_deferred)
+        if (!w->dropped && w->bytes)
+            queued_bytes += w->bytes->size();
+    SDL_snprintf(buf, (size_t)size,
+                 "gsv: defer %.0f/f (in place %.0f) hash %.1f cover %.1f (%.1f new/f) "
+                 "entries %.1f (check %.1f, %.0f blk/f) obs %.1f | flush %.1f ms (%.2f/f, %.0f up/f, %.0f KB/f; "
+                 "dl %.2f st %.2f hash %.2f, memo %.2f) fallback %.2f/f queue %u | mem: cover %u shapes %.1f MB, "
+                 "queued %.1f MB, content %u",
+                 v.defers / f, v.in_place / f, v.hash_ns / 1e6 / f, v.cover_ns / 1e6 / f,
+                 v.covers / f, v.entries_ns / 1e6 / f, v.check_ns / 1e6 / f, v.blocks / f, v.observer_ns / 1e6 / f,
+                 v.flush_ns / 1e6 / f, v.flushes / f, v.flushed / f,
+                 v.flushed_bytes / 1024.0 / f, v.download_flushes / f, v.store_flushes / f,
+                 v.hash_flushes / f, v.identity_memo / f, v.fallbacks / f, (unsigned)g_deferred.size(),
+                 (unsigned)g_cover_cache.size(),
+                 cover_blocks * sizeof(BlockCover) / 1048576.0, queued_bytes / 1048576.0,
+                 (unsigned)g_content.size());
+    {
+        char line[700];
+        int len = SDL_snprintf(line, sizeof(line), "gsblk: written %.0f/f lane %.0f/f full %.0f/f, entries seen %.2f/blk |",
+                               (v.blocks - 0) / f, v.lane_blocks / f, v.full_blocks / f,
+                               v.blocks ? (double)v.entries_before / (double)v.blocks : 0.0);
+        for (int p = 0; p < 64 && len < (int)sizeof(line) - 40; p++)
+            if (v.psm_ups[p] != 0)
+                len += SDL_snprintf(line + len, sizeof(line) - (size_t)len, " psm%02x %.0f up (%.0f inpl %.1f new) %.0f blk",
+                                    p, v.psm_ups[p] / f, v.psm_inplace[p] / f, v.psm_fresh[p] / f, v.psm_blocks[p] / f);
+        SDL_Log("%s", line);
+    }
+    SDL_Log("gshash: small %.1f ms (%.0f KB/f) cmp %.1f ms (%.0f KB/f matched) copy %.1f ms (%.0f KB/f) trusted %.1f/f memo %.1f/f",
+            v.small_ns / 1e6 / f, v.small_bytes / 1024.0 / f, v.cmp_ns / 1e6 / f,
+            v.cmp_bytes / 1024.0 / f, v.copy_ns / 1e6 / f, v.copy_bytes / 1024.0 / f,
+            v.trusted / f, v.memo_hits / f);
+    g_vstats = GsVitaStats{};
+}
+#endif
+
 void ReiPan_GsClear(void)
 {
+#if defined(REIPAN_VITA)
+    ResetUploadShadow();
+#endif
     ReiPan::GS::gsHelper.Clear();
     g_first_upload_done = false;
     g_pending_uploads.clear();
@@ -1147,11 +2719,87 @@ void ReiPan_GsSetUploadObserver(void (*observer)(const sceGsLoadImage *image,
     g_upload_observer_user = user;
 }
 
+/* A send the caller repeats every frame unchanged (the font pack): after one
+ * full send, the next may be skipped whole while no page it wrote has been
+ * written since -- every real write stamps its pages (DeferUploadContent,
+ * the fallback and Clear stamp all).  The caller forces a full send now and
+ * then, for host bytes that might have changed. */
+namespace
+{
+struct CachedSend
+{
+    bool valid = false;
+    const void *key = nullptr;
+    std::vector<int> pages;
+    std::vector<uint32_t> stamps;
+};
+CachedSend g_cached_send[4];
+int g_cached_recording = -1;
+bool g_cached_page[kGsPages];
+}
+
+extern "C" int ReiPan_GsCachedSendBegin(int id, const void *key, int force)
+{
+    if (id < 0 || id >= 4)
+        return 0;
+    CachedSend &c = g_cached_send[id];
+    if (!force && c.valid && c.key == key && (g_gs_dbg & 33554432u) == 0)
+    {
+        bool same = true;
+        for (size_t i = 0; same && i < c.pages.size(); i++)
+            same = g_page_stamp[c.pages[i]] == c.stamps[i];
+        if (same)
+            return 1;
+    }
+    c.valid = false;
+    c.key = key;
+    std::memset(g_cached_page, 0, sizeof(g_cached_page));
+    g_cached_recording = id;
+    g_trust_host = !force && (g_gs_dbg & 33554432u) == 0;
+    g_force_full = force != 0;
+    return 0;
+}
+
+extern "C" void ReiPan_GsCachedSendEnd(int id)
+{
+    if (id < 0 || id >= 4 || g_cached_recording != id)
+        return;
+    g_cached_recording = -1;
+    g_trust_host = false;
+    g_force_full = false;
+    CachedSend &c = g_cached_send[id];
+    c.pages.clear();
+    c.stamps.clear();
+    for (int p = 0; p < kGsPages; p++)
+    {
+        if (g_cached_page[p])
+        {
+            c.pages.push_back(p);
+            c.stamps.push_back(g_page_stamp[p]);
+        }
+    }
+    c.valid = !c.pages.empty();
+}
+
 void ReiPan_GsUpload(sceGsLoadImage *image_load, unsigned char *image)
 {
     if (image_load == nullptr || image == nullptr || g_upload_suppressed)
     {
         return;
+    }
+#if defined(REIPAN_VITA)
+    ReiPan_VitaGsPageWritten((unsigned int)image_load->bitbltbuf.DBP);
+#endif
+    if (g_cached_recording >= 0)
+    {
+        int p0 = 0, p1 = kGsPages - 1;
+        if (!UploadPageSpan(image_load, &p0, &p1))
+        {
+            p0 = 0;
+            p1 = kGsPages - 1;
+        }
+        for (int p = p0; p <= p1; p++)
+            g_cached_page[p] = true;
     }
 
     ReiPanProfileScope profile_scope(REIPAN_PROFILE_GS_UPLOAD);
@@ -1159,8 +2807,28 @@ void ReiPan_GsUpload(sceGsLoadImage *image_load, unsigned char *image)
     g_first_upload_done = true;
     if (g_upload_observer != nullptr)
     {
+#if defined(REIPAN_VITA)
+        const uint64_t to = NowNs();
+#endif
         g_upload_observer(image_load, g_upload_observer_user);
+#if defined(REIPAN_VITA)
+        g_vstats.observer_ns += NowNs() - to;
+#endif
     }
+
+#if defined(REIPAN_VITA)
+    if (DeferUpload(image_load, image))
+    {
+        return;
+    }
+    g_vstats.fallbacks++;
+    /* Not deferrable: write it now, behind everything queued, and forget
+     * what any block was -- the identities no longer describe memory, and an
+     * "already in place" skip trusting them would leave this write's bytes
+     * where an older upload's belong. */
+    FlushDeferredUploads();
+    ForgetBlockIdentities();
+#endif
 
     int up_addr;
     int up_size;
@@ -1229,6 +2897,35 @@ void ReiPan_GsStore(sceGsStoreImage *sp, unsigned char *out)
     {
         return;
     }
+#if defined(REIPAN_VITA)
+    if (!g_deferred.empty())
+    {
+        /* Only what writes into the region read back has to be in memory:
+         * the game reads a small area each frame, and flushing the whole
+         * queue for it made every upload a real one again. */
+        const uint64_t need = ReadNeedSeq(
+            (int)sp->bitbltbuf.SPSM, (int)sp->bitbltbuf.SBP, (int)sp->bitbltbuf.SBW,
+            (int)sp->trxpos.SSAX, (int)sp->trxpos.SSAY, (int)sp->trxreg.RRW,
+            (int)sp->trxreg.RRH);
+        if (need != 0)
+        {
+            g_vstats.store_flushes++;
+            sceGsLoadImage il{};
+            il.bitbltbuf.DBP = sp->bitbltbuf.SBP;
+            il.bitbltbuf.DBW = sp->bitbltbuf.SBW;
+            il.bitbltbuf.DPSM = sp->bitbltbuf.SPSM;
+            il.trxpos.DSAX = sp->trxpos.SSAX;
+            il.trxpos.DSAY = sp->trxpos.SSAY;
+            il.trxreg.RRW = sp->trxreg.RRW;
+            il.trxreg.RRH = sp->trxreg.RRH;
+            int range[1][2] = {{0, 0}};
+            if (GetUploadRegion(&il, &range[0][0], &range[0][1]))
+                FlushDeferredForRanges(range, 1, need);
+            else
+                FlushDeferredThrough(need);
+        }
+    }
+#endif
 
     const int sbp = (int)sp->bitbltbuf.SBP;
     const int sbw = (int)sp->bitbltbuf.SBW;
@@ -1544,6 +3241,15 @@ unsigned char *ReiPan_GsDownloadTexture(sceGsTex0 *tex0, uint64_t *hash)
     {
         return nullptr;
     }
+#if defined(REIPAN_VITA)
+    /* All of it: the decoders can read past the region the identity covers
+     * (CLUT layout, buffer width), and a picture decoded from a half-written
+     * page stays cached under its identity -- invisible models.  Decodes are
+     * rare once the cache is warm. */
+    if (!g_deferred.empty())
+        g_vstats.download_flushes++;
+    FlushDeferredUploads();
+#endif
 
     const int width = 1 << tex0->TW;
     const int height = 1 << tex0->TH;
@@ -1680,6 +3386,83 @@ uint64_t ReiPan_GetTextureHash(sceGsTex0 *tex0)
     uint64_t tex0_value = 0;
     std::memcpy(&tex0_value, tex0, sizeof(tex0_value));
 
+#if defined(REIPAN_VITA)
+    /* From what the blocks hold, not their bytes: see DeferUpload(). */
+    const bool has_clut = GetClutRegion(tex0, &clut_addr, &clut_size) != 0;
+    uint64_t hash = RegionIdentity(addr, size, 0x7265697061ull);
+    hash = HashBytes(&tex0_value, (int)sizeof(tex0_value), hash);
+    if (has_clut)
+    {
+        hash = RegionIdentity(clut_addr, clut_size, Mix64(hash, 0xc1u));
+    }
+    hash = hash != 0 ? hash : 1;
+
+    /* A TEX0 whose identity keeps changing while its bytes may not (the same
+     * bytes arriving through different transfers): hash the bytes after all,
+     * as before deferral, rather than decode it anew every frame. */
+    TexIdentityTrack &track = g_tex_identity[tex0_value];
+    bool seen = false;
+    for (uint64_t r : track.recent)
+        seen = seen || r == hash;
+    if (!seen)
+    {
+        track.recent[track.next] = hash;
+        track.next = (track.next + 1) & 15;
+        track.changes++;
+    }
+    if (++track.lookups >= 240)
+    {
+        /* A window: bytes mode while identities keep coming, off when calm. */
+        if (track.bytes && track.changes < 4)
+            track.bytes = false;
+        track.lookups = 0;
+        track.changes = 0;
+    }
+    if (!track.bytes && track.changes >= 12)
+    {
+        track.bytes = true;
+        static int logged = 0;
+        if (logged < 24)
+        {
+            logged++;
+            SDL_Log("gs: TEX0 %016llx (TBP0 %04x TBW %u PSM %u %ux%u CBP %04x) "
+                    "changes identity every frame; hashing its bytes",
+                    (unsigned long long)tex0_value, (unsigned)tex0->TBP0,
+                    (unsigned)tex0->TBW, (unsigned)tex0->PSM, 1u << tex0->TW,
+                    1u << tex0->TH, (unsigned)tex0->CBP);
+        }
+    }
+    if (track.bytes)
+    {
+        const auto known = g_identity_bytes.find(hash);
+        if (known != g_identity_bytes.end() && (g_gs_dbg & 8192u) == 0)
+        {
+            g_vstats.identity_memo++;
+            return known->second;
+        }
+        uint64_t need = LastQueuedSeqIn(addr, size);
+        if (has_clut)
+            need = std::max(need, LastQueuedSeqIn(clut_addr, clut_size));
+        if (need != 0)
+        {
+            g_vstats.hash_flushes++;
+            const int ranges[2][2] = {{addr, size},
+                                      {has_clut ? clut_addr : 0, has_clut ? clut_size : 0}};
+            FlushDeferredForRanges(ranges, has_clut ? 2 : 1, need);
+        }
+        uint64_t bytes_hash = HashBytes(&ReiPan::GS::gsHelper.mem_[(size_t)addr], size, 0);
+        bytes_hash = HashBytes(&tex0_value, (int)sizeof(tex0_value), bytes_hash);
+        if (has_clut)
+            bytes_hash = HashBytes(&ReiPan::GS::gsHelper.mem_[(size_t)clut_addr], clut_size,
+                                   bytes_hash);
+        bytes_hash = bytes_hash != 0 ? bytes_hash : 1;
+        if (g_identity_bytes.size() >= 8192)
+            g_identity_bytes.clear();
+        g_identity_bytes[hash] = bytes_hash;
+        return bytes_hash;
+    }
+    return hash;
+#else
     uint64_t hash = HashBytes(&ReiPan::GS::gsHelper.mem_[(size_t)addr], size, 0);
     hash = HashBytes(&tex0_value, (int)sizeof(tex0_value), hash);
 
@@ -1689,6 +3472,7 @@ uint64_t ReiPan_GetTextureHash(sceGsTex0 *tex0)
     }
 
     return hash;
+#endif
 }
 
 void ReiPan_GsResetFrameMetrics(void)

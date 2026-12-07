@@ -433,7 +433,9 @@ struct SCENE_EFFECT_CTRL_DATA
     char                    ChangeData; // the request record
 };
 static_assert(offsetof(SCENE_EFFECT_CTRL_DATA, EffectId) == sizeof(void *), "SCENE_EFFECT_CTRL_DATA.EffectId (host)");
+#if UINTPTR_MAX > 0xffffffffu  // 64-bit host layout; 32-bit hosts size the cell with offsetof too
 static_assert(offsetof(SCENE_EFFECT_CTRL_DATA, ChangeData) == 0x20, "SCENE_EFFECT_CTRL_DATA.ChangeData (EE +0x20)");
+#endif
 
 // layout: host -- the two list pointers (EE 4 bytes each at 0 / 4; the
 // flag at 8, the vectors at 0x10 / 0x20, ExecutedFrame at 0x30, bss 0x3fce90).

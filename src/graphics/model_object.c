@@ -17,6 +17,7 @@
 #include "graphics/graph3d/sgd_types.h" // SGDFILEHEADER, SGDCOORDINATE, SgdPtr
 #include "ingame/ingame.h"              // draw_en_371300 / 371304 / 371308
 #include "sdk/libvu0.h"                 // sceVu0FVECTOR, sceVu0ApplyMatrix
+#include "reipan/rendering/reipan_graph3d.h"  // PC: ReiPan_Graph3dBeginTim2UploadOwners
 
 // data 0x329530: the zero vector (g_v0000), VU1 VF2 for SGDs flagged vf2_zero.
 static sceVu0FVECTOR model_object_vf2_zero = { 0.0f, 0.0f, 0.0f, 0.0f };
@@ -367,7 +368,21 @@ void TextureModelObject::SendTexture()
 
 void TextureModelObject::BeginDraw()
 {
+    // PC: the send bracketed, so once the pack's textures are resolved the
+    // draws are handed them and this every-frame send is dropped in the GS
+    // layer (reipan_graph3d.cpp, "Resident character and item textures").
+    // MultiTextureModelObject sends straight (its mlt overwrites some of them
+    // between draws).
+    SGDFILEHEADER *owners[32];
+    int count = 0;
+    for (int i = 0; i < num && count < 32; i++)
+        owners[count++] = GetSgd(i);
+    const int monotone = gra3dIsMonotoneDrawEnable() != 0 && mono != nullptr;
+    if (tpk != nullptr && num <= 32)
+        ReiPan_Graph3dBeginTim2UploadOwners(tpk, owners, count, monotone);
     SendTexture();
+    if (tpk != nullptr && num <= 32)
+        ReiPan_Graph3dEndTim2Upload();
 }
 
 // ══════════════════════════════════════════════════════════════════════
@@ -404,7 +419,7 @@ MultiTextureModelObject::~MultiTextureModelObject()
 
 void MultiTextureModelObject::BeginDraw()
 {
-    TextureModelObject::BeginDraw();
+    SendTexture();                      // PC: TextureModelObject::BeginDraw's body, unbracketed
     if (IsBlend() != 0)
     {
         DrawBaseSgd();

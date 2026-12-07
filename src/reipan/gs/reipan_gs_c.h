@@ -13,6 +13,12 @@ void ReiPan_GsClear(void);
  * the last call (reipan_gs_upload.inc). */
 void ReiPan_GsUploadSplitStats(unsigned *split, unsigned *inline_count);
 void ReiPan_GsUpload(sceGsLoadImage *image_load, unsigned char *image);
+/* A send repeated every frame unchanged (id 0-3, key = its host data): Begin
+ * returns 1 when it may be skipped -- the last full send's GS pages have not
+ * been written since and force is 0; otherwise it records the sends up to
+ * End.  Debug bit 33554432: never skip. */
+int ReiPan_GsCachedSendBegin(int id, const void *key, int force);
+void ReiPan_GsCachedSendEnd(int id);
 /* While non-zero, ReiPan_GsUpload() drops what it is handed -- nothing is
  * written, invalidated or counted.  Set only around a model's own texture
  * sends once the host has resolved that model's textures (see

@@ -71,6 +71,11 @@ enum
 };
 int  ReiPan_Graph3dBeginTim2Upload(void *source, int kind, int monotone);
 void ReiPan_Graph3dEndTim2Upload(void);
+/* As Begin, for a pack whose SGDs the caller names (FF3's TextureModelObject:
+ * its tpk and its model's SGDs).  Never suppresses a pack with a preset SGD,
+ * whose draws read GS memory by TEX0. */
+int  ReiPan_Graph3dBeginTim2UploadOwners(void *source, SGDFILEHEADER *const *owners,
+                                         int count, int monotone);
 void ReiPan_Graph3dNotifyTex0Rebase(void *source);
 
 // A 3D effect quad (MioPan RendererPacket3DUV): count (3 or 4) world corners in
