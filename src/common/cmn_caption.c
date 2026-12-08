@@ -25,6 +25,7 @@
 #include "system/os/eecdvd.h"           // LoadReq
 #include "system/os/sys_heap.h"         // GetSystemHeapWrkP
 #include "system/pad/pad.h"
+#include "system/pad/pad_ctrl.h"        // pad_key, ALBUM_PAD_ERASE
 
 // One picture of a caption line: a caption_spr index at a screen position.
 struct CAPTION_ITEM                 /* 8 */
@@ -533,6 +534,12 @@ void CmnCaptionDrawPrompts(int no, int alpha, int handle)
         const int second = index == 32 ? -1 : buttons[index][1];
         if (index < 2)
             first = ReiPan_InputButtonForPadMask(pad_key[index == 0 ? PAD_KEY_OK : PAD_KEY_CANCEL]);
+#ifdef REIPAN_VITA
+        // The circle before "remove" on the photo and album lines: erase is
+        // on triangle on the Vita (ALBUM_PAD_ERASE), circle is cancel there.
+        if (index == 2 && (no == 4 || no == 13))
+            first = ReiPan_InputButtonForPadMask(ALBUM_PAD_ERASE);
+#endif
         const int part = second >= 0 ? item.width / 2 : item.width;
         SetFontEnvZ();
         if (index == 6 || index == 7)
